@@ -20,7 +20,8 @@ vi.mock("../../../src/hooks/useFeatures", () => ({
   useFeatures: () => ({ polling: state.polling, accounts: "local", registration: true, telemetryRequests: state.telemetryRequests, alerts: false }),
   useDisplayUnits: () => ({ temperature: "c", distance: "metric" }),
 }));
-vi.mock("../../../src/hooks/useSession", () => ({
+vi.mock("../../../src/hooks/useSession", async (orig) => ({
+  ...await orig<typeof import("../../../src/hooks/useSession")>(),
   useSession: () => ({ user: state.user, loading: false, enabled: true, refresh: () => {} }),
 }));
 

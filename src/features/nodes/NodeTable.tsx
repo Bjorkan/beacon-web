@@ -17,7 +17,6 @@ import { DataTable, type Column, type TableSort } from "../../components/DataTab
 import { LoadingPill } from "../../components/LoadingPill";
 import { NodeFilterBar, type MultibyteFilter } from "./NodeFilterBar";
 import { nodeSearchParams } from "./node-search";
-import { patchNodePages } from "./node-updates";
 import { ForeignNodeBadge } from "./ForeignNodeBadge";
 import type { TFunction } from "i18next";
 import type { NodeSummary, NodeIATA, NodePage, NodeSort } from "./types";
@@ -211,6 +210,7 @@ export function NodeTable({ wsManager, selectedNodeId, onSelectNode }: NodeTable
 
   // The server filters and sorts; pages of 200 load as the table scrolls, a fresh first page for each
   // filter set and order. WS updates keep loaded rows live, no 30s refetch.
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes iatas and is shared with live cache invalidation.
   const { items: loadedNodes, loadedCount, isPaging, isError, isLoading, loadMore, firstPage } = useInfinitePages<NodeSummary, number, NodePage>({
     queryKey,
     queryFn: (page, signal) =>
@@ -250,11 +250,7 @@ export function NodeTable({ wsManager, selectedNodeId, onSelectNode }: NodeTable
   const refetchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const handleNodeUpdate = useCallback(
     (data: WsNodeUpdate["data"]) => {
-      // the event rides on an advert just heard, so its row's Last heard becomes now; no row moves
-      queryClient.setQueryData<InfiniteData<CursorPage<NodeSummary>>>(queryKey, (old) => patchNodePages(old, data, Date.now()));
-      if (selectedNodeId === data.nodeId) {
-        queryClient.invalidateQueries({ queryKey: ["node", data.nodeId] });
-      }
+      // The central bridge patches loaded rows. Filter membership still needs the server.
       // a node that just became a poller (Yes) can't join a filtered list by patching; refetch this exact
       // query (one per burst) so the server applies the other filters and the sort
       if (pollerFilter === "true" && data.isPoller === true && !refetchTimer.current) {
@@ -266,7 +262,7 @@ export function NodeTable({ wsManager, selectedNodeId, onSelectNode }: NodeTable
         }, 300);
       }
     },
-    [queryClient, queryKey, selectedNodeId, pollerFilter],
+    [queryClient, queryKey, pollerFilter],
   );
   // a timer armed for an old key or toggle state must not swallow an event for the new one
   useEffect(() => () => {

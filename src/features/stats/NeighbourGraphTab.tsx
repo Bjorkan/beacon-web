@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useRegion } from "../../hooks/useRegion";
 import { useMapNodesData } from "../map/useMapNodesData";
-import { getNodeNeighbors } from "../../api/client";
+import { nodeNeighborsQuery } from "../../api/queries";
 import { useChartColors } from "./chartTheme";
 import { buildNeighbourGraph, buildEgoGraph, neighbourGraphOption, withLayout, WORKER_LAYOUT_OVER } from "./neighbour-graph";
 import { useGraphLayout } from "./useGraphLayout";
@@ -57,10 +57,8 @@ export function NeighbourGraphTab() {
   // Selected node's neighbours (shared cache with the map + node panel); dataUpdatedAt stands in for
   // "now" so the freshness fade is pure at render time.
   const { data: neighbours, dataUpdatedAt } = useQuery({
-    queryKey: ["node-neighbors", selectedId],
-    queryFn: ({ signal }) => getNodeNeighbors(selectedId!, signal),
+    ...nodeNeighborsQuery(selectedId),
     enabled: !!selectedId,
-    staleTime: 30_000,
   });
   const ego = useMemo(() => {
     if (!selectedId || !neighbours) return null;

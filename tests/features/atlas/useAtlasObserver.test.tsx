@@ -6,6 +6,7 @@ import * as api from "../../../src/api/client";
 import { ApiError } from "../../../src/api/client";
 import { shouldRetryQuery } from "../../../src/api/rate-limit";
 import { ATLAS_REFRESH_MS } from "../../../src/features/atlas/useAtlas";
+import { useObserverActivity, useObserverTelemetry } from "../../../src/features/stats/useTelemetry";
 import { useAtlasObserver } from "../../../src/features/atlas/useAtlasObserver";
 import type { Observer } from "../../../src/features/observers/types";
 
@@ -36,6 +37,15 @@ afterEach(() => {
 });
 
 describe("useAtlasObserver", () => {
+  it("shares identical observer series with the stats view but separates different bucket widths", async () => {
+    renderHook(() => useAtlasObserver(id, "24h", true, true), { wrapper });
+    renderHook(() => useObserverTelemetry(id, "24h"), { wrapper });
+    renderHook(() => useObserverActivity(id, "24h"), { wrapper });
+    await tick(10);
+    expect(api.getObserverTelemetry).toHaveBeenCalledTimes(1);
+    expect(api.getObserverActivity).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(["observer-telemetry", id, "24h", "1h"])).toBeDefined();
+  });
   it("cancels all in-flight observer requests on unmount", async () => {
     vi.mocked(api.getObserver).mockImplementation(() => new Promise(() => {}));
     vi.mocked(api.getObserverActivity).mockImplementation(() => new Promise(() => {}));

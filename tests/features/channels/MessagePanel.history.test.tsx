@@ -16,7 +16,7 @@ it("keeps the first visible message anchored when a jump to the top starts an ol
     .mockResolvedValueOnce({ items: [latest], nextCursor: 1000, hasMore: true })
     .mockImplementationOnce(() => new Promise(resolve => { resolveOlder = resolve; }));
   const { container } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MessagePanel channel={channel} heardCounts={{}} regionKey="*" />
+    <MessagePanel channel={channel} regionKey="*" />
   </QueryClientProvider>);
   await screen.findByText("Current history");
   const scroll = container.querySelector('[class*="overflow-anchor"]') as HTMLDivElement;
@@ -41,7 +41,7 @@ beforeEach(() => vi.mocked(getChannelMessagesPage).mockReset());
 
 async function atTop() {
   const { container } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MessagePanel channel={channel} heardCounts={{}} regionKey="*" />
+    <MessagePanel channel={channel} regionKey="*" />
   </QueryClientProvider>);
   await screen.findByText("Current history");
   const scroll = container.querySelector('[class*="overflow-anchor"]') as HTMLDivElement;

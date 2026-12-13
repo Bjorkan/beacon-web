@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { getServerInfo } from "../api/client";
+import { serverInfoQuery } from "../api/queries";
 import { ATLAS_LIMIT_FALLBACK, ATLAS_LIMIT_MAX } from "../features/atlas/atlas";
 import type { DistanceUnit, TemperatureUnit } from "../lib/units";
 
@@ -25,10 +25,8 @@ const OFF: Features = { polling: false, accounts: "off", registration: false, te
 // Shares VersionGate's /info query. Until it loads, on an older server, or on a failure, every feature reads as off.
 function useInfo() {
   return useQuery({
-    queryKey: ["server-info"],
-    queryFn: () => getServerInfo(),
+    ...serverInfoQuery(),
     retry: false,
-    staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
 }

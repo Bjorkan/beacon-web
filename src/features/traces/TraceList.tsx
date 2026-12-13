@@ -109,9 +109,10 @@ export function TraceList({ onAnalyze, onViewNode }: TraceListProps) {
     }
   }, [regionKey]);
 
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes the resolved iatas, including empty and pending selections.
   const { data: tags, isLoading } = useQuery({
     queryKey: ["traces", regionKey, typeFilter],
-    queryFn: () => getTraces(iatas, { limit: TRACE_LIST_LIMIT, type: typeFilter || undefined }),
+    queryFn: ({ signal }) => getTraces(iatas, { limit: TRACE_LIST_LIMIT, type: typeFilter || undefined }, signal),
     staleTime: 30_000,
     enabled: isResolved !== false,
   });

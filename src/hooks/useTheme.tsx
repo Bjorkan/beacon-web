@@ -1,11 +1,13 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
+import { createContext, useContext, useState, useLayoutEffect, useCallback, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { type Theme, DEFAULT_THEME_ID, loadThemes, applyTheme } from "../lib/themes";
 import { ENABLED_THEME_IDS, selectableThemes } from "../lib/constants";
 
 // loads themes from JSON, persists selection, applies CSS vars
 
 const STORAGE_KEY = "beacon-theme";
+const EMPTY_THEMES: Theme[] = [];
 
 interface ThemeCtx {
   themeId: string;
@@ -24,26 +26,34 @@ const ThemeContext = createContext<ThemeCtx>({
 });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [themes, setThemes] = useState<Theme[]>([]);
+  const { data: themes = EMPTY_THEMES } = useQuery({
+    queryKey: ["runtime-themes"],
+    queryFn: loadThemes,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    // loadThemes supplies the bundled fallback even when the browser reports offline.
+    networkMode: "always",
+    retry: false,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
+  });
   const [paletteRev, setPaletteRev] = useState(0);
   const [themeId, setThemeIdState] = useState(
     () => localStorage.getItem(STORAGE_KEY) ?? DEFAULT_THEME_ID,
   );
 
-  useEffect(() => {
-    loadThemes().then((loaded) => {
-      setThemes(loaded);
-      const saved = localStorage.getItem(STORAGE_KEY);
-      // Restrict the startup theme to the selectable set, so an allowlist can't leave the app on a
-      // theme the picker won't offer (e.g. a persisted default when only MeshMapper themes are enabled).
-      const selectable = selectableThemes(loaded, ENABLED_THEME_IDS);
-      const match = selectable.find((t) => t.id === saved) ?? selectable[0] ?? loaded[0];
-      if (!match) return;
-      applyTheme(match);
-      setPaletteRev((r) => r + 1);
-      setThemeIdState(match.id);
-    });
-  }, []);
+  useLayoutEffect(() => {
+    if (!themes.length) return;
+    const saved = localStorage.getItem(STORAGE_KEY);
+    // Apply the resolved palette before publishing the revision used by canvas consumers.
+    const selectable = selectableThemes(themes, ENABLED_THEME_IDS);
+    const match = selectable.find((t) => t.id === saved) ?? selectable[0] ?? themes[0];
+    if (!match) return;
+    applyTheme(match);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Notify canvas readers after external CSS changes.
+    setPaletteRev((r) => r + 1);
+    setThemeIdState(match.id);
+  }, [themes]);
 
   const setThemeId = useCallback(
     (id: string) => {

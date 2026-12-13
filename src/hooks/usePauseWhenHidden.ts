@@ -1,9 +1,10 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { WsManager } from "../api/ws-manager";
+import { refreshAfterVisibilityPause } from "../api/live-query-cache";
 import { WS_HIDDEN_PAUSE_MS } from "../lib/constants";
 
-// Live views patch their caches from the feed, so after a pause every active query refetches.
+// Live lists recover on the reconnect's lag notice; other resources refresh on visibility resume.
 export function usePauseWhenHidden(manager: WsManager): void {
   const queryClient = useQueryClient();
   useEffect(() => {
@@ -13,7 +14,7 @@ export function usePauseWhenHidden(manager: WsManager): void {
       if (document.visibilityState === "hidden") {
         timer = setTimeout(() => manager.pause(), WS_HIDDEN_PAUSE_MS);
       } else if (manager.resume()) {
-        void queryClient.invalidateQueries();
+        void refreshAfterVisibilityPause(queryClient);
       }
     };
     onChange();

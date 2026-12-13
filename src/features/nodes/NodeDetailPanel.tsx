@@ -1,7 +1,8 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getNode, getNodeObservations, getNodeNeighbors, isNotFound } from "../../api/client";
+import { getNodeObservations, isNotFound } from "../../api/client";
+import { nodeQueryOptions, nodeNeighborsQuery } from "../../api/queries";
 import { Badge } from "../../components/Badge";
 import { DetailPanel, Section, Field, FoldSection } from "../../components/DetailPanel";
 import { ACTION_BUTTON_CLASS } from "../../components/action-button";
@@ -125,23 +126,15 @@ export function NodeDetailPanel({ nodeId, onClose, onViewObserver, onOpenObserve
   const [localView, setLocalView] = useState<NodeView>(view ?? "node");
   const requestedView = onViewChange ? view ?? "node" : localView;
   const setView = onViewChange ?? setLocalView;
-  const nodeQuery = useQuery({
-    queryKey: ["node", nodeId],
-    queryFn: () => getNode(nodeId),
-    staleTime: 30_000,
-  });
+  const nodeQuery = useQuery(nodeQueryOptions(nodeId));
 
   const observationsQuery = useQuery({
     queryKey: ["node-observations", nodeId],
-    queryFn: () => getNodeObservations(nodeId, { limit: 50 }),
+    queryFn: ({ signal }) => getNodeObservations(nodeId, { limit: 50 }, signal),
     staleTime: 30_000,
   });
 
-  const neighborsQuery = useQuery({
-    queryKey: ["node-neighbors", nodeId],
-    queryFn: ({ signal }) => getNodeNeighbors(nodeId, signal),
-    staleTime: 30_000,
-  });
+  const neighborsQuery = useQuery(nodeNeighborsQuery(nodeId));
 
   const node = nodeQuery.data;
   const observations = observationsQuery.data;

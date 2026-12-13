@@ -3,8 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useSearchParams } from "react-router-dom";
-import { getKnownRoutesPage, searchKnownRoutes, searchCrossIATARoutes, getIatas, type RouteCursor } from "../../api/client";
+import { getKnownRoutesPage, searchKnownRoutes, searchCrossIATARoutes, type RouteCursor } from "../../api/client";
 import { useRegion, useRegionSelection } from "../../hooks/useRegion";
+import { iatasQuery } from "../../api/queries";
 import { useInfinitePages } from "../../hooks/useInfinitePages";
 import { Badge } from "../../components/Badge";
 import { Timestamp } from "../../components/Timestamp";
@@ -267,6 +268,7 @@ export function RouteTable(actions: RouteActions) {
   // No retries: a 503 is the server's 15s search timeout, and retrying it just repeats that work.
   const scopeKey = search?.iatas?.join(",") ?? "*";
   const isCross = search != null && search.iatas?.length !== 1;
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- scopeKey encodes search.iatas, with a distinct marker for all regions.
   const knownQuery = useQuery({
     queryKey: ["routes-search", scopeKey, search?.from, search?.to],
     queryFn: ({ signal }) => searchKnownRoutes(search!.iatas, search!.from, search!.to, signal),
@@ -274,6 +276,7 @@ export function RouteTable(actions: RouteActions) {
     retry: false,
     staleTime: 60_000,
   });
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- scopeKey encodes search.iatas, with a distinct marker for all regions.
   const crossQuery = useQuery({
     queryKey: ["routes-cross", scopeKey, search?.from, search?.to],
     queryFn: ({ signal }) => searchCrossIATARoutes(search!.iatas, search!.from, search!.to, signal),
@@ -285,8 +288,7 @@ export function RouteTable(actions: RouteActions) {
   // IATA options for the path-search multi-select, from /iatas (shares the region picker's cached
   // query). The label carries the display name so the dropdown's search filter matches on it.
   const { data: iataCodes } = useQuery({
-    queryKey: ["iatas"],
-    queryFn: getIatas,
+    ...iatasQuery(),
     staleTime: 5 * 60_000,
   });
   const allIatas = useMemo(() => (iataCodes ?? []).map((i) => i.iata), [iataCodes]);

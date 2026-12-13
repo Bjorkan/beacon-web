@@ -89,11 +89,11 @@ describe("NodeDetailPanel Node | Observer switch", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Roof Observer" })).toBeInTheDocument();
     expect(toggle()).toBeInTheDocument();
     expect(screen.queryByText("Details")).not.toBeInTheDocument();
-    expect(getObserver).toHaveBeenCalledWith("obs-1");
+    expect(getObserver).toHaveBeenCalledWith("obs-1", expect.any(AbortSignal));
     // battery and noise drawn; this observer reports no airtime
     await waitFor(() => expect(screen.getAllByTestId("chart")).toHaveLength(2));
     expect(screen.getByText("Airtime TX / RX")).toBeInTheDocument();
-    expect(getObserverAdverts).toHaveBeenCalledWith("obs-1", { limit: 50 });
+    expect(getObserverAdverts).toHaveBeenCalledWith("obs-1", { limit: 50 }, expect.any(AbortSignal));
     expect(screen.getByText("Adverts heard")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Open dashboard" }));

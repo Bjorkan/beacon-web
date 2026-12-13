@@ -75,18 +75,18 @@ export function AtlasPage({ active = true, ...actions }: AtlasActions & { active
 
   // Key on the derived params, as the Nodes table does, so a name is never sent as a hex prefix.
   const observerSearch = field === "observer";
-  const params = nodeSearchParams(field, search);
+  const { name, pubkeyPrefix } = nodeSearchParams(field, search);
   const typed = search.trim();
   const hint = typed.length === 0 ? null
     : typed.length < SEARCH_MIN ? "atlas.searchTooShort"
-    : field === "pubkey" && params.pubkeyPrefix === undefined ? "atlas.searchNotHex"
+    : field === "pubkey" && pubkeyPrefix === undefined ? "atlas.searchNotHex"
     : null;
   const ready = typed.length > 0 && hint === null;
   const results = useQuery<Matches>({
-    queryKey: observerSearch ? ["atlas-search-observers", typed] : ["atlas-search", params.name, params.pubkeyPrefix],
+    queryKey: observerSearch ? ["atlas-search-observers", typed] : ["atlas-search", name, pubkeyPrefix],
     queryFn: ({ signal }) => observerSearch
       ? getObserverDirectoryPage({ name: typed, limit: SEARCH_LIMIT }, signal).then((page) => ({ kind: "observer", items: page.items, hasMore: page.hasMore }))
-      : getNodesPage(undefined, { ...params, limit: SEARCH_LIMIT }, signal).then((page) => ({ kind: "node", items: page.items, hasMore: page.hasMore })),
+      : getNodesPage(undefined, { name, pubkeyPrefix, limit: SEARCH_LIMIT }, signal).then((page) => ({ kind: "node", items: page.items, hasMore: page.hasMore })),
     enabled: active && ready,
     staleTime: 30_000,
   });

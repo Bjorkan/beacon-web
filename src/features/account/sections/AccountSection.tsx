@@ -21,7 +21,7 @@ function DisplayNameForm({ user }: { user: User }) {
   const [name, setName] = useState(user.displayName);
   const flash = useFlash();
   const save = useSessionMutation({
-    mutationFn: () => me.setDisplayName(name.trim()),
+    mutationFn: (displayName: string) => me.setDisplayName(displayName),
     onSuccess: ({ user: updated }) => {
       setName(updated.displayName);
       setSessionUser(queryClient, updated);
@@ -34,7 +34,7 @@ function DisplayNameForm({ user }: { user: User }) {
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate();
+        save.mutate(name.trim());
       }}
     >
       <TextField roomy label={t("account.profile.account.displayName")} name="displayName" autoComplete="nickname" maxLength={40} hint={t("account.profile.account.displayNameHint")} value={name} onChange={(v) => { setName(v); flash.hide(); }} disabled={save.isPending} />

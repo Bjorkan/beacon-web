@@ -4,7 +4,8 @@ import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { InfoTip } from "../../components/InfoTip";
 import { SectionInfo } from "./SectionInfo";
-import { getObserver, getObserverComparison } from "../../api/client";
+import { getObserverComparison } from "../../api/client";
+import { observerQuery } from "../../api/queries";
 import { useRegion } from "../../hooks/useRegion";
 import { useStatsRegion } from "./useStats";
 import { OBSERVER_UUID } from "../observers/observer-id";
@@ -36,8 +37,8 @@ function localTime(ms: number) {
 function ObserverSelect({ label, value, onChange, excludeId }: { label: string; value: string; onChange: (id: string) => void; excludeId?: string }) {
   const { t } = useTranslation();
   const selected = useQuery({
-    queryKey: ["observer", value], queryFn: () => getObserver(value),
-    enabled: OBSERVER_UUID.test(value), staleTime: 30_000, retry: false,
+    ...observerQuery(value),
+    enabled: OBSERVER_UUID.test(value), retry: false,
   });
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
@@ -94,6 +95,7 @@ export function CompareObserversTab() {
   };
   const valid = keys.every((key) => params.getAll(key).length === 1 && params.get(key) !== "") && !validation(parsed);
   const selection = valid ? parsed : null;
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes where (IATAs or empty-region slug).
   const result = useQuery({
     queryKey: ["observer-comparison", regionKey, selection],
     queryFn: ({ signal }) => getObserverComparison(where, selection!, signal),
@@ -101,12 +103,12 @@ export function CompareObserversTab() {
     retry: false, staleTime: 30_000, refetchOnWindowFocus: false,
   });
   const observerA = useQuery({
-    queryKey: ["observer", selection?.observerA], queryFn: () => getObserver(selection!.observerA),
-    enabled: selection !== null, staleTime: 30_000, retry: false,
+    ...observerQuery(selection?.observerA),
+    enabled: selection !== null, retry: false,
   });
   const observerB = useQuery({
-    queryKey: ["observer", selection?.observerB], queryFn: () => getObserver(selection!.observerB),
-    enabled: selection !== null, staleTime: 30_000, retry: false,
+    ...observerQuery(selection?.observerB),
+    enabled: selection !== null, retry: false,
   });
   function compare(value: Selection) {
     if (selection && Object.entries(value).every(([key, v]) => selection[key as keyof Selection] === v)) {

@@ -8,6 +8,7 @@ import { LoadingPill } from "../../components/LoadingPill";
 import { ScopeTag } from "../../components/ScopeTag";
 import { SelectDropdown } from "../../components/SelectDropdown";
 import { useScopes } from "../../hooks/useScopes";
+import { messageObservationCount, preserveMessageCounts, type CachedChannelMessage } from "./message-cache";
 import { channelDisplayName } from "./types";
 import type { ChannelSummary, ChannelMessage } from "./types";
 import { EmojiText } from "../../components/EmojiText";
@@ -30,10 +31,9 @@ function senderColor(name: string): string {
 const receiptOrder = (msg: ChannelMessage) => (typeof msg.id === "number" ? msg.id : Number.MAX_SAFE_INTEGER);
 
 // Packet hash also identifies messages delivered by older servers without a live ID.
-function MessageRow({ msg, heardCount, onAnalyze }: { msg: ChannelMessage; heardCount?: number; onAnalyze?: (hash: string) => void }) {
+function MessageRow({ msg, onAnalyze }: { msg: CachedChannelMessage; onAnalyze?: (hash: string) => void }) {
   const { t } = useTranslation();
-  // REST carries the server-side total; the live WS counter augments it during the session
-  const reach = Math.max(msg.observationCount ?? 0, heardCount ?? 0);
+  const reach = messageObservationCount(msg);
   return (
     <div
       className={`group px-3 py-2${onAnalyze ? " cursor-pointer hover:bg-bg-surface transition-colors" : ""}`}
@@ -61,7 +61,6 @@ function MessageRow({ msg, heardCount, onAnalyze }: { msg: ChannelMessage; heard
 
 interface MessagePanelProps {
   channel: ChannelSummary | null;
-  heardCounts: Record<string, number>;
   iatas?: string[];
   regionKey: string;
   onAnalyze?: (packetHash: string) => void;
@@ -71,16 +70,18 @@ interface MessagePanelProps {
   onScopeChange?: (scope: string) => void;
 }
 
-export function MessagePanel({ channel, heardCounts, iatas, regionKey, onAnalyze, onBack, scope = "", onScopeChange }: MessagePanelProps) {
+export function MessagePanel({ channel, iatas, regionKey, onAnalyze, onBack, scope = "", onScopeChange }: MessagePanelProps) {
   const { t } = useTranslation();
   const scopeNames = useScopes(scope);
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes iatas and matches ChannelList's WebSocket cache key.
   const { data, isLoading, isError, isFetching, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ["channel-messages", channel?.id, regionKey, scope],
-    queryFn: ({ pageParam }) => getChannelMessagesPage(channel!.id, { iatas, cursor: pageParam, limit: 50, scope }),
-    getNextPageParam: (last) => last.hasMore ? last.nextCursor ?? undefined : undefined,
+    queryFn: ({ pageParam, signal }) => getChannelMessagesPage(channel!.id, { iatas, cursor: pageParam, limit: 50, scope }, signal),
+    getNextPageParam: (last, _pages, _lastParam, params) => last.hasMore && last.nextCursor != null && !params.includes(last.nextCursor) ? last.nextCursor : undefined,
     initialPageParam: undefined as number | undefined,
     enabled: channel !== null,
     staleTime: 30_000,
+    structuralSharing: preserveMessageCounts,
   });
 
   // flatten order is irrelevant: the id sort below restores chat order
@@ -156,7 +157,7 @@ export function MessagePanel({ channel, heardCounts, iatas, regionKey, onAnalyze
     if (!hasNextPage || isFetching) return;
     const el = scrollContainerRef.current;
     prepend.current = { pending: true, prevHeight: el?.scrollHeight ?? 0, oldest };
-    void fetchNextPage();
+    void fetchNextPage({ cancelRefetch: false });
   }, [hasNextPage, isFetching, fetchNextPage, oldest]);
 
   const handleScroll = useCallback(() => {
@@ -230,7 +231,7 @@ export function MessagePanel({ channel, heardCounts, iatas, regionKey, onAnalyze
           <div className="py-2 flex flex-col divide-y divide-border/40">
             {hasNextPage && <button type="button" disabled={isFetching} className="px-3 py-2 text-xs text-primary cursor-pointer disabled:opacity-40" onClick={loadOlder}>{t("channelMessages.loadOlder")}</button>}
             {sorted.map((msg) => (
-              <MessageRow key={msg.packetHash || msg.id} msg={msg} heardCount={heardCounts[msg.packetHash]} onAnalyze={onAnalyze} />
+              <MessageRow key={msg.packetHash || msg.id} msg={msg} onAnalyze={onAnalyze} />
             ))}
           </div>
         ) : isError ? null : (

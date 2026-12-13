@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { getObserver, getObserverTelemetry, getObserverActivity, isNotFound } from "../../api/client";
+import { isNotFound } from "../../api/client";
+import { observerQuery, observerActivityQuery, observerTelemetryQuery } from "../../api/queries";
 import type { StatsRange } from "./types";
 
 // Go time.ParseDuration strings the telemetry endpoint expects, per selected range.
@@ -19,10 +20,8 @@ const INTERVAL_PARAM: Record<StatsRange, string> = {
 
 export function useObserver(observerId: string | null, poll = false) {
   return useQuery({
-    queryKey: ["observer", observerId],
-    queryFn: () => getObserver(observerId!),
+    ...observerQuery(observerId),
     enabled: !!observerId,
-    staleTime: 30_000,
     refetchInterval: poll ? 60_000 : false,
     refetchOnWindowFocus: false,
   });
@@ -47,8 +46,7 @@ export function activityRefetchInterval(error: unknown): number | false {
 export function useObserverActivity(observerId: string | null, range: StatsRange, until?: number) {
   const params = activityParamsFor(range);
   return useQuery({
-    queryKey: ["observer-activity", observerId, range, until],
-    queryFn: () => getObserverActivity(observerId!, params.range, params.interval, until),
+    ...observerActivityQuery(observerId, params.range, params.interval, until),
     enabled: !!observerId,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
@@ -59,8 +57,7 @@ export function useObserverActivity(observerId: string | null, range: StatsRange
 export function useObserverTelemetry(observerId: string | null, range: StatsRange) {
   const interval = INTERVAL_PARAM[range];
   return useQuery({
-    queryKey: ["observer-telemetry", observerId, range, interval],
-    queryFn: () => getObserverTelemetry(observerId!, RANGE_PARAM[range], interval),
+    ...observerTelemetryQuery(observerId, RANGE_PARAM[range], interval),
     enabled: !!observerId,
     staleTime: 30_000,
     refetchOnWindowFocus: false,

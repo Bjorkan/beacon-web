@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
-import { useMutation } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { useSecretSubmit } from "../../hooks/useSessionMutation";
 import { auth } from "../../api/auth";
 import { FormButton } from "../../components/form/FormButton";
 import { FormStatus } from "../../components/form/FormStatus";
@@ -18,15 +19,22 @@ class BadRedirectError extends Error {}
 export function AppBridge({ user, codeChallenge, state }: { user: User; codeChallenge: string; state: string }) {
   const { t } = useTranslation();
   const { close } = useView();
-  const go = useMutation({
-    mutationFn: async () => {
-      const { code, redirectUri } = await auth.appCode({ codeChallenge, state, deviceLabel: deviceLabel(navigator.userAgent) });
-      if (!redirectUri.startsWith(APP_SCHEME)) throw new BadRedirectError();
-      const url = new URL(redirectUri);
-      url.searchParams.set("code", code);
-      url.searchParams.set("state", state);
-      navigateTo(url.toString());
-    },
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, [user.id, codeChallenge, state]);
+  // The one-time code and its URL must never enter a mutation result cache. The secret submit
+  // helper also rejects completions from a superseded account.
+  const go = useSecretSubmit(async () => {
+    const { code, redirectUri } = await auth.appCode({ codeChallenge, state, deviceLabel: deviceLabel(navigator.userAgent) });
+    if (!redirectUri.startsWith(APP_SCHEME)) throw new BadRedirectError();
+    const url = new URL(redirectUri);
+    url.searchParams.set("code", code);
+    url.searchParams.set("state", state);
+    return url.toString();
+  }, {
+    onSuccess: (url) => { if (active.current) navigateTo(url); },
   });
 
   return (

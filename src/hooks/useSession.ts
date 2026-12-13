@@ -1,4 +1,5 @@
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore } from "react";
+import { notifyManager, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { me } from "../api/auth";
 import { queryRetryDefaults } from "../api/rate-limit";
 import { useFeatures } from "./useFeatures";
@@ -12,12 +13,30 @@ const isPrivate = (key: readonly unknown[]) => key[0] === "me" && key.length > 1
 // Bumped by every sign-in, sign-out, delete and identity change. A mutation captures it when it
 // starts and does nothing to the session if it moved on, even if the same user signed back in.
 const generations = new WeakMap<QueryClient, number>();
-const bump = (queryClient: QueryClient) => generations.set(queryClient, (generations.get(queryClient) ?? 0) + 1);
+export const sessionGeneration = (queryClient: QueryClient): number => generations.get(queryClient) ?? 0;
+const bump = (queryClient: QueryClient) => generations.set(queryClient, sessionGeneration(queryClient) + 1);
+
+// A same-user re-authentication still invalidates callbacks and account-local drafts. Subscribe
+// to the session query rather than depending on a different user object being rendered.
+export function useSessionGeneration(): number {
+  const client = useQueryClient();
+  const subscribe = useCallback((listener: () => void) => {
+    const notify = notifyManager.batchCalls(listener);
+    return client.getQueryCache().subscribe(event => {
+      // Publish with the session result, not intermediate cache cleanup events. Match Query's
+      // batched observer notifications so descendants cannot render against the previous user.
+      if (event.type === "updated" && event.action.type === "success" &&
+          event.query.queryKey.length === 1 && event.query.queryKey[0] === SESSION_KEY[0]) notify();
+    });
+  }, [client]);
+  const snapshot = useCallback(() => sessionGeneration(client), [client]);
+  return useSyncExternalStore(subscribe, snapshot);
+}
 
 // Returns a check that stays true only while the session is the one it was taken under.
 export function sessionSnapshot(queryClient: QueryClient): () => boolean {
-  const taken = generations.get(queryClient) ?? 0;
-  return () => (generations.get(queryClient) ?? 0) === taken;
+  const taken = sessionGeneration(queryClient);
+  return () => sessionGeneration(queryClient) === taken;
 }
 
 // Everything the last identity left behind: private queries (cancelled, then removed) and every
@@ -66,11 +85,13 @@ async function lookup(signal: AbortSignal): Promise<User | null> {
 
 export function useSession(): { user: User | null; loading: boolean; enabled: boolean; refresh(): void } {
   const enabled = useFeatures().accounts !== "off";
-  const queryClient = useQueryClient();
   const query = useQuery<User | null>({
     queryKey: SESSION_KEY,
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal, client: queryClient }) => {
       const found = await lookup(signal);
+      // A transport or test double can resolve even after cancellation. Do not let an obsolete
+      // session lookup wipe a newer identity's private cache as a side effect of its queryFn.
+      signal.throwIfAborted();
       // Another tab can change the shared cookie: a different identity here is a transition too.
       const before = queryClient.getQueryData<User | null>(SESSION_KEY);
       if (before !== undefined && (before?.id ?? null) !== (found?.id ?? null)) wipePrivate(queryClient);

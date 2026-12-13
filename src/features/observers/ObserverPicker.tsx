@@ -16,9 +16,10 @@ function PickerPanel({ id, onPick, excludeId, label }: { id: string; onPick: (id
     const timer = setTimeout(() => setQ(query.trim()), 250);
     return () => clearTimeout(timer);
   }, [query]);
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes the resolved iatas; duplicating them in the key is unnecessary.
   const options = useQuery({
     queryKey: ["observer-picker", regionKey, q],
-    queryFn: () => getObserversPage(iatas, { name: q || undefined, limit: 50 }),
+    queryFn: ({ signal }) => getObserversPage(iatas, { name: q || undefined, limit: 50 }, signal),
     enabled: isResolved !== false,
     staleTime: 30_000,
     placeholderData: keepPreviousData,

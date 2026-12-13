@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getObserver, getObserverActivity, getObserverTelemetry, isNotFound } from "../../api/client";
+import { isNotFound } from "../../api/client";
+import { observerQuery, observerActivityQuery, observerTelemetryQuery } from "../../api/queries";
 import { useTick } from "../../hooks/useTick";
 import type { AtlasRange } from "./atlas";
 import { OBSERVER_INTERVAL, OBSERVER_RANGE, summarizeObserver } from "./observer-sample";
@@ -17,24 +18,21 @@ export function useAtlasObserver(observerId: string | null, range: AtlasRange, a
     refetchIntervalInBackground: false,
   };
   const observer = useQuery({
+    ...observerQuery(observerId),
     ...base,
-    queryKey: ["atlas-observer", observerId],
-    queryFn: ({ signal }) => getObserver(observerId!, signal),
     enabled: active && !throttled && observerId !== null && (open || needRecord),
     refetchInterval: (query) => pollUnlessGone(query.state.error),
   });
   const series = active && !throttled && open && observerId !== null;
   const activity = useQuery({
+    ...observerActivityQuery(observerId, OBSERVER_RANGE[range], OBSERVER_INTERVAL),
     ...base,
-    queryKey: ["atlas-observer-activity", observerId, range],
-    queryFn: ({ signal }) => getObserverActivity(observerId!, OBSERVER_RANGE[range], OBSERVER_INTERVAL, undefined, signal),
     enabled: series,
     refetchInterval: (query) => pollUnlessMissing(query.state.error),
   });
   const telemetry = useQuery({
+    ...observerTelemetryQuery(observerId, OBSERVER_RANGE[range], OBSERVER_INTERVAL),
     ...base,
-    queryKey: ["atlas-observer-telemetry", observerId, range],
-    queryFn: ({ signal }) => getObserverTelemetry(observerId!, OBSERVER_RANGE[range], OBSERVER_INTERVAL, undefined, signal),
     enabled: series,
     refetchInterval: (query) => pollUnlessMissing(query.state.error),
   });

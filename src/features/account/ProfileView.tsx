@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useSession } from "../../hooks/useSession";
+import { useSession, useSessionGeneration } from "../../hooks/useSession";
 import { useFeatures } from "../../hooks/useFeatures";
 import { FormStatus } from "../../components/form/FormStatus";
 import { CloseButton } from "./AccountLayout";
@@ -38,6 +38,7 @@ function ProfileHeader({ user, portal }: { user: User; portal: boolean }) {
 export function ProfileView() {
   const { t } = useTranslation();
   const { user, loading } = useSession();
+  const generation = useSessionGeneration();
   const features = useFeatures();
   const portal = features.accounts === "portal";
 
@@ -46,7 +47,7 @@ export function ProfileView() {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div key={user.id} className="mx-auto flex w-full max-w-[640px] flex-col gap-4 px-3 pb-12 pt-4 sm:gap-5 sm:px-4 sm:pt-8">
+      <div key={`${user.id}:${generation}`} className="mx-auto flex w-full max-w-[640px] flex-col gap-4 px-3 pb-12 pt-4 sm:gap-5 sm:px-4 sm:pt-8">
         <ProfileHeader user={user} portal={portal} />
         <AccountSection user={user} portal={portal} />
         {portal ? <PortalManagedSection portalUrl={features.portalUrl} /> : <PasswordSection />}

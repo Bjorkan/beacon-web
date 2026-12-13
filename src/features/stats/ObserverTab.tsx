@@ -48,7 +48,7 @@ interface ObserverTabProps {
 export function ObserverTab({ range, selectedObserverId, wsManager, comparison, actions, pollerNodeId, foreignPoller = false, localPoller = false, onViewNode }: ObserverTabProps) {
   const { t } = useTranslation();
   const colors = useChartColors();
-  useLiveObserver(wsManager, selectedObserverId, range);
+  useLiveObserver(wsManager, selectedObserverId);
   const observer = useObserver(selectedObserverId, true);
   const telemetry = useObserverTelemetry(selectedObserverId, range);
   const activity = useObserverActivity(selectedObserverId, range, comparison?.until ?? undefined);

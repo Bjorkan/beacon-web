@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback, useMemo, useSyncExternalStore } from "react";
-import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import { useInfiniteQuery, useQueryClient, hashKey, replaceEqualDeep, type InfiniteData } from "@tanstack/react-query";
 import { getPackets } from "../../api/client";
-import { isRateLimited } from "../../api/rate-limit";
+import { isRateLimited, subscribeRateLimit } from "../../api/rate-limit";
 import { fetchPage, nextPageParam } from "../../api/paging";
 import { useRegion } from "../../hooks/useRegion";
 import type { WsPacketObservation, WsLagged } from "../../types/ws";
@@ -11,9 +11,33 @@ import { LIVE_BUFFER_CAP } from "../../lib/constants";
 
 // merge and deduplicate live + paginated packets
 
-function flattenPages(data: { pages: Array<{ items: PacketSummary[] }> } | undefined): PacketSummary[] {
+type PacketPage = CursorPage<PacketSummary> & { recoveredHead?: PacketSummary[] };
+type PacketHistory = InfiniteData<PacketPage, PageParam<number> | undefined>;
+const EMPTY_RECOVERED: PacketSummary[] = [];
+
+type RecoveryState = { hash: string; running: boolean; queued: boolean; disposed: boolean };
+
+function flattenPages(data: PacketHistory | undefined): PacketSummary[] {
   if (!data) return [];
-  return data.pages.flatMap((p) => p.items);
+  return data.pages.flatMap(p => p.recoveredHead?.length ? [...p.recoveredHead, ...p.items] : p.items);
+}
+
+// A fetchNextPage captures the previous pages before it starts. Keep recovered head entries
+// if that same first page comes back, but not when an authoritative refetch replaces the chain.
+function sharePacketHistory(previous: unknown, incoming: unknown): PacketHistory {
+  const old = previous as PacketHistory | undefined;
+  const next = incoming as PacketHistory;
+  const first = old?.pages[0];
+  const nextFirst = next.pages[0];
+  if (first?.recoveredHead?.length && nextFirst && first.items === nextFirst.items && first.recoveredHead !== nextFirst.recoveredHead) {
+    const known = new Set((nextFirst.recoveredHead ?? []).map(p => p.packetHash));
+    const missing = first.recoveredHead.filter(p => !known.has(p.packetHash));
+    if (missing.length) {
+      const recoveredHead = dedup([...first.recoveredHead, ...(nextFirst.recoveredHead ?? [])]);
+      return replaceEqualDeep(old, { ...next, pages: [{ ...nextFirst, recoveredHead }, ...next.pages.slice(1)] });
+    }
+  }
+  return replaceEqualDeep(old, next);
 }
 
 function dedup(packets: PacketSummary[]): PacketSummary[] {
@@ -27,6 +51,7 @@ function dedup(packets: PacketSummary[]): PacketSummary[] {
 
 interface LiveSnapshot {
   buffer: readonly PacketSummary[];
+  receivedCount: number;
   acknowledgedCount: number;
   observersByHash: ReadonlyMap<string, ReadonlySet<string>>;
 }
@@ -36,9 +61,11 @@ interface LiveSnapshot {
 class LivePacketStore {
   private buffer: PacketSummary[] = [];
   private hashIndex = new Map<string, number>();
-  private observersByHash = new Map<string, Set<string>>();
+  private observersByHash = new Map<string, ReadonlySet<string>>();
+  private observersDirty = false;
+  private receivedCount = 0;
   private acknowledgedCount = 0;
-  private snapshot: LiveSnapshot = { buffer: [], acknowledgedCount: 0, observersByHash: new Map() };
+  private snapshot: LiveSnapshot = { buffer: [], receivedCount: 0, acknowledgedCount: 0, observersByHash: new Map() };
   private listeners = new Set<() => void>();
   private rafId: number | null = null;
   // bumped by reset(), so work started for one region can tell it has been overtaken
@@ -57,18 +84,29 @@ class LivePacketStore {
     if (this.rafId !== null) return;
     this.rafId = requestAnimationFrame(() => {
       this.rafId = null;
-      this.snapshot = { buffer: this.buffer, acknowledgedCount: this.acknowledgedCount, observersByHash: this.observersByHash };
-      for (const l of this.listeners) l();
+      this.publish();
     });
+  }
+
+  // Keep ingest mutable, but never mutate a Map or Set that was published to React. Copy the
+  // outer map at most once per frame, and replace only the observer set that changed.
+  private publish(): void {
+    this.snapshot = {
+      buffer: this.buffer,
+      receivedCount: this.receivedCount,
+      acknowledgedCount: this.acknowledgedCount,
+      observersByHash: this.observersDirty ? new Map(this.observersByHash) : this.snapshot.observersByHash,
+    };
+    this.observersDirty = false;
+    for (const listener of this.listeners) listener();
   }
 
   pushOrUpdate(summary: PacketSummary): void {
     if (summary.latestObserver) {
       const observers = this.observersByHash.get(summary.packetHash);
-      if (observers) {
-        observers.add(summary.latestObserver.id);
-      } else {
-        this.observersByHash.set(summary.packetHash, new Set([summary.latestObserver.id]));
+      if (!observers?.has(summary.latestObserver.id)) {
+        this.observersByHash.set(summary.packetHash, new Set([...(observers ?? []), summary.latestObserver.id]));
+        this.observersDirty = true;
       }
     }
 
@@ -84,14 +122,15 @@ class LivePacketStore {
         lastHeardAt: Math.max(prev.lastHeardAt, summary.lastHeardAt),
       };
     } else {
+      this.receivedCount++;
       this.buffer = [summary, ...this.buffer];
       this.rebuildIndex();
       if (this.buffer.length > LIVE_BUFFER_CAP) {
-        // TODO: this splice mutates in-place after the spread copy above -- fine for now but sloppy
+        // This array is private until the next publication. Trim it before exposing the snapshot.
         const removed = this.buffer.splice(LIVE_BUFFER_CAP);
         for (const p of removed) {
           this.hashIndex.delete(p.packetHash);
-          this.observersByHash.delete(p.packetHash);
+          if (this.observersByHash.delete(p.packetHash)) this.observersDirty = true;
         }
       }
     }
@@ -110,9 +149,8 @@ class LivePacketStore {
   }
 
   acknowledge(): void {
-    this.acknowledgedCount = this.buffer.length;
-    this.snapshot = { buffer: this.buffer, acknowledgedCount: this.acknowledgedCount, observersByHash: this.observersByHash };
-    for (const l of this.listeners) l();
+    this.acknowledgedCount = this.receivedCount;
+    this.publish();
   }
 
   reset(): void {
@@ -124,8 +162,10 @@ class LivePacketStore {
     this.buffer = [];
     this.hashIndex.clear();
     this.observersByHash.clear();
+    this.observersDirty = false;
+    this.receivedCount = 0;
     this.acknowledgedCount = 0;
-    this.snapshot = { buffer: [], acknowledgedCount: 0, observersByHash: new Map() };
+    this.snapshot = { buffer: [], receivedCount: 0, acknowledgedCount: 0, observersByHash: new Map() };
   }
 }
 
@@ -137,6 +177,17 @@ export function usePackets(frozen: boolean = false, serverFilter: PacketServerFi
   const queryClient = useQueryClient();
   const [store] = useState(() => new LivePacketStore());
   const [laggedCount, setLaggedCount] = useState(0);
+  const recoveryHash = hashKey(["packet-recovery", regionKey, serverFilter]);
+  const recovery = useRef<RecoveryState | null>(null);
+  useEffect(() => {
+    const state = { hash: recoveryHash, running: false, queued: false, disposed: false };
+    recovery.current = state;
+    return () => {
+      state.disposed = true;
+      // A recovery belongs to the view and filter that started it, not to the next view.
+      void queryClient.cancelQueries({ predicate: query => query.queryHash === recoveryHash });
+    };
+  }, [queryClient, recoveryHash]);
 
   const [prevRegionKey, setPrevRegionKey] = useState(regionKey);
   const regionChanged = prevRegionKey !== regionKey;
@@ -146,7 +197,7 @@ export function usePackets(frozen: boolean = false, serverFilter: PacketServerFi
     setLaggedCount(0);
   }
 
-  const { buffer: liveBuffer, acknowledgedCount, observersByHash } = useSyncExternalStore(
+  const { buffer: liveBuffer, receivedCount, acknowledgedCount, observersByHash } = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
   );
@@ -192,49 +243,94 @@ export function usePackets(frozen: boolean = false, serverFilter: PacketServerFi
     [store, iatas],
   );
 
-  // One request per notice, never an invalidate: that replays every cached page, up to 20 requests
-  // during a flood. When the newest page overlaps the list, the missed packets go in through the
-  // live buffer, so loaded pages and the scroll position stay; otherwise it alone becomes the list.
-  const handleLagged = useCallback(
-    async (data: WsLagged): Promise<void> => {
-      setLaggedCount((prev) => prev + data.droppedCount);
-      // while the API is throttling us the refetch would only 429; the next lag notice or remount heals it
-      if (isRateLimited()) return;
-      const key = serverFilter ? ["packets", regionKey, serverFilter] : ["packets", regionKey];
-      const cached = queryClient.getQueryData<InfiniteData<CursorPage<PacketSummary>>>(key);
-      if (!cached?.pages.length) {
-        await queryClient.resetQueries({ queryKey: ["packets", regionKey] });
-        return;
-      }
-      const generation = store.generation;
-      let newest: CursorPage<PacketSummary>;
+  // A lag notice requests the head only. Coalesce notices arriving during the request into one
+  // trailing recovery so a response started before the latest gap cannot silently cover it.
+  const recoverHead = useCallback(
+    async (): Promise<void> => {
+      const state = recovery.current;
+      if (pending || !state || state.hash !== recoveryHash || state.disposed) return;
+      state.queued = true;
+      if (state.running || isRateLimited()) return;
+      state.running = true;
       try {
-        newest = await getPackets(iatas, { ...serverFilter });
-      } catch {
-        return; // keep what is shown; the next notice or remount heals the gap
+        while (state.queued && !state.disposed && !isRateLimited()) {
+          state.queued = false;
+          const key = serverFilter ? ["packets", regionKey, serverFilter] : ["packets", regionKey];
+          const cached = queryClient.getQueryData<PacketHistory>(key);
+          const generation = store.generation;
+          const isCurrent = () => !state.disposed && store.generation === generation && !!queryClient.getQueryCache().find({ queryKey: key, exact: true })?.isActive();
+          // Inactive filter variants cannot be reconciled from this head, even if the request fails.
+          const active = hashKey(key);
+          void queryClient.resetQueries({ queryKey: ["packets", regionKey], predicate: q => q.queryHash !== active && !q.isActive() });
+          if (!isCurrent()) return;
+          if (!cached?.pages.length) {
+            await queryClient.resetQueries({ queryKey: key, exact: true });
+            if (isRateLimited() && isCurrent()) state.queued = true;
+            continue;
+          }
+          let newest: CursorPage<PacketSummary>;
+          try {
+            // A separate query fetches only the head, not every retained historical page.
+            const recoveryKey = ["packet-recovery", regionKey, serverFilter] as const;
+            // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey in recoveryKey encodes iatas and matches the cancellation key.
+            newest = await queryClient.fetchQuery({
+              queryKey: recoveryKey,
+              queryFn: ({ signal }) => getPackets(iatas, { ...serverFilter }, signal),
+              staleTime: 0,
+              gcTime: 0,
+              retry: false,
+              networkMode: "always",
+            });
+          } catch {
+            // Retry only when a shared cooldown actually blocked recovery, not on arbitrary errors.
+            if (isRateLimited() && isCurrent()) state.queued = true;
+            continue;
+          }
+          if (!isCurrent()) return;
+          // A scroll fetch may have landed while the head was being recovered. Compare with the
+          // current cache rather than discarding pages loaded after recovery started.
+          const latestHistory = queryClient.getQueryData<PacketHistory>(key);
+          const shown = new Set(flattenPages(latestHistory).map((p) => p.packetHash));
+          const known = (p: PacketSummary) => shown.has(p.packetHash) || store.has(p.packetHash);
+          // A packet heard after the outage can overlap the live buffer without bridging the gap
+          // to retained REST history. Only a historical overlap proves a connection to that chain.
+          if (latestHistory?.pages[0] && newest.items.some(p => shown.has(p.packetHash))) {
+            const missing = newest.items.filter(p => !shown.has(p.packetHash));
+            for (const p of [...missing].reverse()) if (!known(p)) store.pushOrUpdate(p);
+            if (missing.length) queryClient.setQueryData<PacketHistory>(key, old => {
+              if (!old?.pages[0]) return old;
+              const first = old.pages[0];
+              return { ...old, pages: [{ ...first, recoveredHead: dedup([...missing, ...(first.recoveredHead ?? [])]) }, ...old.pages.slice(1)] };
+            });
+          } else {
+            // A non-overlapping head replaces the cursor chain; stop any old-chain fetch first.
+            await queryClient.cancelQueries({ queryKey: key, exact: true });
+            if (!isCurrent()) return;
+            queryClient.setQueryData<PacketHistory>(key, { pages: [newest], pageParams: [undefined] });
+          }
+        }
+      } finally {
+        state.running = false;
       }
-      if (store.generation !== generation) return;
-      const shown = new Set(flattenPages(cached).map((p) => p.packetHash));
-      const known = (p: PacketSummary) => shown.has(p.packetHash) || store.has(p.packetHash);
-      if (newest.items.some(known)) {
-        for (const p of [...newest.items].reverse()) if (!known(p)) store.pushOrUpdate(p);
-      } else {
-        queryClient.setQueryData<InfiniteData<CursorPage<PacketSummary>>>(key, { pages: [newest], pageParams: [undefined] });
-      }
-      // other filter variants of this region can't be patched, so they start over when next shown
-      const active = JSON.stringify(key);
-      await queryClient.resetQueries({ queryKey: ["packets", regionKey], predicate: (q) => JSON.stringify(q.queryKey) !== active });
     },
-    [queryClient, regionKey, serverFilter, iatas, store],
+    [queryClient, regionKey, serverFilter, iatas, store, pending, recoveryHash],
   );
 
+  const handleLagged = useCallback(async (data: WsLagged) => {
+    setLaggedCount(prev => prev + data.droppedCount);
+    await recoverHead();
+  }, [recoverHead]);
+
+  useEffect(() => subscribeRateLimit(() => {
+    if (recovery.current?.hash === recoveryHash && recovery.current.queued && !isRateLimited()) void recoverHead();
+  }), [recoveryHash, recoverHead]);
+
   // The WS handler is down whenever this tab is unmounted, so cached history may hide a gap right
-  // where the live buffer begins. Refresh the first page on mount to close it (prefix match:
-  // filtered variants included).
+  // where the live buffer begins. Refresh the first page on mount and on a resolved region change
+  // (including cached regions revisited in the same view). Filter changes alone reuse their cache.
   useEffect(() => {
-    queryClient.resetQueries({ queryKey: ["packets", regionKey] });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only; region changes refetch via the key
-  }, []);
+    if (!pending) void queryClient.resetQueries({ queryKey: ["packets", regionKey], predicate: q => q.state.data !== undefined });
+  }, [queryClient, regionKey, pending]);
 
   const dismissLagged = useCallback(() => setLaggedCount(0), []);
 
@@ -247,23 +343,39 @@ export function usePackets(frozen: boolean = false, serverFilter: PacketServerFi
     isLoading,
     isError,
     refetch,
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes iatas and matches the live recovery and reset keys.
   } = useInfiniteQuery({
     // The unfiltered key must stay 2-element so its cached entry survives filter toggling; the
     // lagged/mount resets above match both shapes by prefix.
     queryKey: serverFilter ? ["packets", regionKey, serverFilter] : ["packets", regionKey],
     // first load and every scroll page are the default 50; getPackets fills in the limit
-    queryFn: ({ pageParam }) =>
-      fetchPage(pageParam, (page) => getPackets(iatas, { cursor: page?.cursor, pageCursor: page?.pageCursor, ...serverFilter })),
+    queryFn: ({ pageParam, signal }): Promise<PacketPage> =>
+      fetchPage(pageParam, (page) => getPackets(iatas, { cursor: page?.cursor, pageCursor: page?.pageCursor, ...serverFilter }, signal)),
     getNextPageParam: nextPageParam,
     initialPageParam: undefined as PageParam<number> | undefined,
     staleTime: Infinity,
     enabled: !pending,
+    structuralSharing: sharePacketHistory,
   });
 
-  const allPackets = useMemo(
-    () => dedup([...displayBuffer, ...flattenPages(history)]),
-    [displayBuffer, history],
-  );
+  // Recovered REST packets remain in Query after the bounded live buffer evicts them. Hold just
+  // the recovered prefix while scrolled away; older pages may still append normally.
+  const historyHash = hashKey(serverFilter ? ["packets", regionKey, serverFilter] : ["packets", regionKey]);
+  const firstItems = history?.pages[0]?.items;
+  const recovered = history?.pages[0]?.recoveredHead ?? EMPTY_RECOVERED;
+  const [heldRecovery, setHeldRecovery] = useState({ hash: historyHash, items: firstItems, recovered });
+  const sameChain = heldRecovery.hash === historyHash && heldRecovery.items === firstItems;
+  if (!sameChain || (!frozen && heldRecovery.recovered !== recovered)) setHeldRecovery({ hash: historyHash, items: firstItems, recovered });
+  const visibleRecovered = frozen && sameChain ? heldRecovery.recovered : recovered;
+
+  // Historical pages change much less often than live RAF publications. Deduplicate them once
+  // per history change, then exclude only the hashes already present in the bounded live buffer.
+  const historicalPackets = useMemo(() => dedup([...visibleRecovered, ...(history?.pages.flatMap(p => p.items) ?? [])]), [history, visibleRecovered]);
+  const allPackets = useMemo(() => {
+    if (!displayBuffer.length) return historicalPackets;
+    const liveHashes = new Set(displayBuffer.map(p => p.packetHash));
+    return [...displayBuffer, ...historicalPackets.filter(p => !liveHashes.has(p.packetHash))];
+  }, [displayBuffer, historicalPackets]);
 
   const observerOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -277,7 +389,9 @@ export function usePackets(frozen: boolean = false, serverFilter: PacketServerFi
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [allPackets]);
 
-  const newPacketCount = liveBuffer.length - acknowledgedCount;
+  // The bounded buffer length stops growing at capacity; count arrivals independently.
+  const newPacketCount = receivedCount - acknowledgedCount;
+  const loadOlder = useCallback(() => fetchNextPage({ cancelRefetch: false }), [fetchNextPage]);
 
   const acknowledgeNewPackets = useCallback(() => {
     store.acknowledge();
@@ -288,7 +402,7 @@ export function usePackets(frozen: boolean = false, serverFilter: PacketServerFi
     observerOptions,
     newPacketCount,
     acknowledgeNewPackets,
-    fetchNextPage,
+    fetchNextPage: loadOlder,
     hasNextPage: hasNextPage ?? false,
     isFetching,
     isFetchingNextPage,

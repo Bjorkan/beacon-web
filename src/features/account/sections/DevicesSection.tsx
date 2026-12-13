@@ -65,7 +65,7 @@ export function DevicesSection() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const ended = useSessionEnded();
-  const list = useQuery({ queryKey: SESSIONS_KEY, queryFn: () => me.sessions() });
+  const list = useQuery({ queryKey: SESSIONS_KEY, queryFn: ({ signal }) => me.sessions(signal) });
   useEffect(() => {
     if (list.error) ended(list.error);
   }, [list.error, ended]);

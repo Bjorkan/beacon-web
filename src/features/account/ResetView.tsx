@@ -30,15 +30,15 @@ function RequestReset() {
   const { t } = useTranslation();
   const { open } = useView();
   const [email, setEmail] = useState("");
-  const request = useMutation({ mutationFn: () => auth.requestReset(email.trim()) });
-  if (request.isSuccess) return <CheckEmail email={email.trim()} kind="reset" onDifferent={request.reset} onSignIn={() => open("signin")} />;
+  const request = useMutation({ mutationFn: (address: string) => auth.requestReset(address), retry: false, networkMode: "always" });
+  if (request.isSuccess) return <CheckEmail email={request.variables ?? email.trim()} kind="reset" onDifferent={request.reset} onSignIn={() => open("signin")} />;
   return (
     <AccountLayout title={t("account.reset.title")} description={t("account.reset.intro")}>
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          request.mutate();
+          request.mutate(email.trim());
         }}
       >
         <TextField roomy label={t("account.fields.email")} name="email" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck={false} enterKeyHint="send" value={email} onChange={setEmail} disabled={request.isPending} />

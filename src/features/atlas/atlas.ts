@@ -152,7 +152,7 @@ function toPin(raw: unknown): AtlasPin | null {
 }
 
 // The same radio can be a node and an observer; when it advertises, the node is the pin.
-export async function resolveObserverNode(observer: Observer, signal?: AbortSignal): Promise<NodeSummary | null> {
+export async function resolveObserverNode(observer: Pick<Observer, "publicKey">, signal?: AbortSignal): Promise<NodeSummary | null> {
   const key = observer.publicKey?.toLowerCase();
   if (!key) return null;
   const page = await getNodesPage(undefined, { pubkey: key, limit: 2 }, signal);

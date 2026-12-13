@@ -44,8 +44,15 @@ export function useNodeTelemetry(id: string | undefined, range: NodeTelemetryRan
   });
   const result = query.data;
   return {
-    ...query,
+    // Read only the fields consumers use; spreading the tracked result subscribes to every change.
     data: result && !result.unsupported ? result.telemetry : undefined,
+    isPending: query.isPending,
+    isLoading: query.isLoading,
+    isError: query.isError,
+    isSuccess: query.isSuccess,
+    isFetching: query.isFetching,
+    error: query.error,
+    refetch: query.refetch,
     unsupported: result?.unsupported === true,
   };
 }
@@ -83,5 +90,16 @@ export function useNodePoller(id: string | undefined, enabled: boolean, refetchM
   });
   const data = query.data;
   const state: PollerState = data ? (data.claim ? "ready" : "noClaim") : query.isError ? "failed" : query.isSuccess ? "unsupported" : "loading";
-  return { ...query, state, refreshFailed: !!data && query.isError };
+  return {
+    data,
+    state,
+    refreshFailed: !!data && query.isError,
+    isLoading: query.isLoading,
+    isPending: query.isPending,
+    isFetching: query.isFetching,
+    isError: query.isError,
+    isSuccess: query.isSuccess,
+    error: query.error,
+    refetch: query.refetch,
+  };
 }

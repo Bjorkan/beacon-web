@@ -1,11 +1,10 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { WsManager, WsStatus } from "../api/ws-manager";
 
 export function useWsStatus(manager: WsManager): { status: WsStatus } {
-  const status = useSyncExternalStore(
-    (cb) => manager.onStatusChange(cb),
-    () => manager.getStatus(),
-  );
+  const subscribe = useCallback((cb: () => void) => manager.onStatusChange(cb), [manager]);
+  const getSnapshot = useCallback(() => manager.getStatus(), [manager]);
+  const status = useSyncExternalStore(subscribe, getSnapshot);
 
   return { status };
 }

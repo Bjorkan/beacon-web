@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { getObserverDirectoryPage, getServerInfo } from "../../api/client";
+import { useInfiniteQuery, useQuery, useQueryClient, hashKey, type InfiniteData } from "@tanstack/react-query";
+import { getObserverDirectoryPage } from "../../api/client";
 import { isBelowVersion } from "../../lib/version";
+import { serverInfoQuery } from "../../api/queries";
 import { API_BASE } from "../../lib/constants";
 import { useWsObserverStatusHandler } from "../../hooks/useWsHandlers";
 import { useStatsRegion } from "../stats/useStats";
@@ -28,10 +29,8 @@ export function useObserverDirectory(wsManager: WsManager, options: ObserverDire
   const queryClient = useQueryClient();
   // The version gate has already loaded /info; sharing its query keeps it from delaying the list.
   const info = useQuery({
-    queryKey: ["server-info"],
-    queryFn: getServerInfo,
+    ...serverInfoQuery(),
     enabled: isResolved !== false,
-    staleTime: 60_000,
     retryDelay,
   });
   // a server without /info predates the directory
@@ -39,6 +38,7 @@ export function useObserverDirectory(wsManager: WsManager, options: ObserverDire
   const supported = noInfo ? false : info.data ? !isBelowVersion(info.data.serverVersion, "2.0.2") : undefined;
   const queryKey = useMemo(() => ["observer-directory", API_BASE, regionKey, sort, search, status, type, broker, scope],
     [regionKey, sort, search, status, type, broker, scope]);
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes the stats location (IATAs or empty-region slug).
   const list = useInfiniteQuery({
     queryKey,
     queryFn: ({ pageParam, signal }) => getObserverDirectoryPage({
@@ -62,7 +62,7 @@ export function useObserverDirectory(wsManager: WsManager, options: ObserverDire
   });
   const first = list.data?.pages[0];
   const sortChanged = list.data?.pages.some(page => page.effectiveSort !== first?.effectiveSort) ?? false;
-  const resetKey = JSON.stringify(queryKey);
+  const resetKey = hashKey(queryKey);
   const restartedKey = useRef<string | null>(null);
   useEffect(() => {
     // Coverage can oscillate during corrections; restart automatically only once per query.
@@ -93,10 +93,10 @@ export function useObserverDirectory(wsManager: WsManager, options: ObserverDire
     }
     return rows;
   }, [list.data]);
-  const { fetchNextPage, hasNextPage, isFetching } = list;
+  const { fetchNextPage, hasNextPage, fetchStatus } = list;
   const loadMore = useCallback(async () => {
-    if (hasNextPage && !isFetching) await fetchNextPage({ cancelRefetch: false });
-  }, [fetchNextPage, hasNextPage, isFetching]);
+    if (hasNextPage && fetchStatus === "idle") await fetchNextPage({ cancelRefetch: false });
+  }, [fetchNextPage, hasNextPage, fetchStatus]);
   const refresh = async () => {
     restartedKey.current = null;
     await queryClient.resetQueries({ queryKey, exact: true });

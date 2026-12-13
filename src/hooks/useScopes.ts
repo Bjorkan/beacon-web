@@ -8,9 +8,10 @@ import { useRegion } from "./useRegion";
 // still filters. The filtering itself stays client-side on each record's scope.
 export function useScopes(keep?: string | string[]): string[] {
   const { iatas, regionKey, isResolved } = useRegion();
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes iatas and is the shared cache identity for the scope picker.
   const { data } = useQuery({
     queryKey: ["scopes", regionKey],
-    queryFn: () => getScopes(iatas),
+    queryFn: ({ signal }) => getScopes(iatas, signal),
     enabled: isResolved !== false,
     staleTime: 5 * 60_000,
   });

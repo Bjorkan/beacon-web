@@ -15,7 +15,9 @@ vi.mock("../../../src/api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../src/api/auth")>()),
   me: { atlas: vi.fn(), putAtlas: vi.fn(), get: vi.fn() },
 }));
-vi.mock("../../../src/hooks/useSession");
+vi.mock("../../../src/hooks/useSession", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../src/hooks/useSession")>()), useSession: vi.fn(),
+}));
 
 const key = (n: number) => n.toString(16).padStart(2, "0").repeat(32);
 const uuid = (n: number) => `${n.toString(16).padStart(8, "0")}-1111-4111-8111-111111111111`;
@@ -31,7 +33,11 @@ let current: User | null;
 function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
 }
-const mount = () => renderHook(() => useSyncedAtlas(), { wrapper });
+const mount = () => {
+  const client = new QueryClient();
+  const provider = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return { ...renderHook(() => useSyncedAtlas(), { wrapper: provider }), client };
+};
 const names = (pins: SavedAtlas["pins"]) => pins.map((p) => p.name);
 
 beforeEach(() => {
@@ -398,6 +404,28 @@ describe("the conflict answer", () => {
     expect(me.atlas).toHaveBeenCalledTimes(1);
   });
 
+  it("does not apply an old conflict recovery after switching accounts", async () => {
+    vi.mocked(me.atlas).mockResolvedValue(document([serverNode(1)], 5));
+    const { result, rerender } = mount();
+    await waitFor(() => expect(result.current.synced).toBe(true));
+    let release!: (value: ServerAtlas) => void;
+    vi.mocked(me.atlas).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    vi.mocked(me.putAtlas).mockRejectedValueOnce(new AuthError(409, "atlas_conflict", "changed"));
+    act(() => result.current.update(v => ({ ...v, range: "3d" })));
+    await waitFor(() => expect(me.atlas).toHaveBeenCalledTimes(2));
+    const signal = vi.mocked(me.atlas).mock.calls[1]?.[0];
+    current = { id: "user-2" } as User;
+    vi.mocked(me.atlas).mockResolvedValue(document([serverNode(7)], 9));
+    rerender();
+    await waitFor(() => expect(names(result.current.saved.pins)).toEqual(["N7"]));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => { release(document([serverNode(8)], 6)); });
+    expect(names(result.current.saved.pins)).toEqual(["N7"]);
+    expect(result.current.notice).toBeNull();
+    act(() => result.current.update(v => ({ ...v, range: "3d" })));
+    await waitFor(() => expect(putBodies().at(-1)?.baseRevision).toBe(9));
+  });
+
   it("refetches when the body carries no document", async () => {
     localStorage.setItem(syncedMarker("user-1"), "1");
     localStorage.setItem(OWNER_KEY, "user-1");
@@ -437,6 +465,21 @@ describe("a failed first load", () => {
 
 describe("an action that outlives its sign-in", () => {
   const userB = { id: "user-2" } as User;
+
+  it("discards an old callback when the same account signs in again without unmounting", async () => {
+    vi.mocked(me.atlas).mockResolvedValue(document([serverNode(1)], 3));
+    const { result, client } = mount();
+    await waitFor(() => expect(result.current.synced).toBe(true));
+    const stale = result.current.update;
+    vi.mocked(me.atlas).mockResolvedValue(document([serverNode(7)], 9));
+    act(() => session.startSession(client, user));
+    await waitFor(() => expect(names(result.current.saved.pins)).toEqual(["N7"]));
+    act(() => stale(v => ({ ...v, pins: [...v.pins, nodePin(2)] })));
+    expect(names(result.current.saved.pins)).toEqual(["N7"]);
+    expect(me.putAtlas).not.toHaveBeenCalled();
+    act(() => result.current.update(v => ({ ...v, range: "3d" })));
+    await waitFor(() => expect(putBodies().at(-1)?.baseRevision).toBe(9));
+  });
 
   it("drops the update when another account signed in meanwhile", async () => {
     vi.mocked(me.atlas).mockResolvedValue(document([serverNode(1)], 3));

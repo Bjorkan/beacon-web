@@ -34,7 +34,7 @@ export function ObserverAdvertList({ observerId, onAnalyzePacket, wide = false }
   const { t } = useTranslation();
   const { data: adverts, isPending, isError, isFetching, refetch } = useQuery({
     queryKey: ["observer-adverts", observerId],
-    queryFn: () => getObserverAdverts(observerId, { limit: 50 }),
+    queryFn: ({ signal }) => getObserverAdverts(observerId, { limit: 50 }, signal),
     staleTime: 30_000,
   });
   return isPending ? <p role="status" className="text-sm text-text-muted">{t("common.loading")}</p>

@@ -34,7 +34,8 @@ import { ChannelList } from "./features/channels/ChannelList";
 import { EmptyState } from "./components/EmptyState";
 import { usePacketDetail } from "./features/packets/usePacketDetail";
 import { WsManager } from "./api/ws-manager";
-import { queryRetryDefaults } from "./api/rate-limit";
+import { createLiveNodeCacheBridge, markDepartedRegionStale, recoverLiveLists } from "./api/live-query-cache";
+import { isRateLimited, queryRetryDefaults, subscribeRateLimit } from "./api/rate-limit";
 import { WS_URL, ENABLED_TABS } from "./lib/constants";
 import { prefetchStatsTab } from "./features/stats/prefetch";
 import { asStatsRange, asStatsTab } from "./features/stats/stats-url";
@@ -121,13 +122,47 @@ function usePreloadLazyTabs(accountsOn: boolean) {
 
 function RegionWatcher({ wsManager: mgr }: { wsManager: WsManager }) {
   const { iatas, regionKey, isResolved } = useRegion();
+  const client = useQueryClient();
+  const previousRegion = useRef<string | null>(null);
 
   useEffect(() => {
     if (isResolved === false) return;
+    const bridge = createLiveNodeCacheBridge(client, regionKey);
+    let pending = false;
+    let running = false;
+    let disposed = false;
+    const recover = async () => {
+      if (!pending || running || disposed || isRateLimited()) return;
+      pending = false;
+      running = true;
+      try { await recoverLiveLists(client); }
+      finally {
+        running = false;
+        if (pending && !disposed) void recover();
+      }
+    };
+    const offNode = mgr.onNodeUpdate(data => {
+      // Events from a superseded subscription must not insert nodes into the new region.
+      if (iatas && !iatas.includes(data.iata)) return;
+      bridge.onNodeUpdate(data);
+    });
+    const offLagged = mgr.onLagged(() => {
+      pending = true;
+      void recover();
+    });
+    const offRateLimit = subscribeRateLimit(() => { void recover(); });
+    return () => { disposed = true; offNode(); offLagged(); offRateLimit(); bridge.dispose(); };
+  }, [mgr, client, regionKey, iatas, isResolved]);
+
+  useEffect(() => {
+    if (isResolved === false) return;
+    const previous = previousRegion.current;
+    previousRegion.current = regionKey;
+    if (previous !== null && previous !== regionKey) void markDepartedRegionStale(client, previous);
     mgr.updateSubscription({ iatas, events: WS_EVENTS });
     // regionKey is the stable identity of the resolved iatas
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mgr, regionKey]);
+  }, [mgr, regionKey, client]);
 
   return null;
 }

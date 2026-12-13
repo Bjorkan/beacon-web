@@ -9,7 +9,7 @@ import type { PacketDetail } from "../../types/api";
 export function usePacketDetail(hash: string | null) {
   return useQuery<PacketDetail>({
     queryKey: ["packet-detail", hash],
-    queryFn: () => getPacketDetail(hash!),
+    queryFn: ({ signal }) => getPacketDetail(hash!, signal),
     enabled: !!hash,
     staleTime: 30_000,
   });

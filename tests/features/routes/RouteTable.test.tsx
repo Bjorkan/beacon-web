@@ -338,7 +338,7 @@ it("preserves a shared saved route while a named region resolves", async () => {
   vi.mocked(getRegion).mockResolvedValue({ id: 1, slug: "ontario", name: "Ontario", iatas: ["YOW"] });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/?tab=Routes&regions=ontario&route=shared-key&routeIata=YOW"]}><RegionProvider defaultSelection={{ regions: ["ontario"], iatas: [] }}><RouteTable /></RegionProvider></MemoryRouter></QueryClientProvider>);
-  await waitFor(() => expect(getRegion).toHaveBeenCalledWith(1));
+  await waitFor(() => expect(getRegion).toHaveBeenCalledWith(1, expect.any(AbortSignal)));
   await waitFor(() => expect(getKnownRoutesPage).toHaveBeenCalledWith(expect.objectContaining({ iatas: ["YOW"] }), expect.any(AbortSignal)));
   expect(screen.getByTestId("saved-route-selection")).toHaveTextContent("shared-key");
   client.clear();

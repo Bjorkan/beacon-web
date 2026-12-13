@@ -55,7 +55,7 @@ beforeEach(() => {
 describe("channel scope evidence", () => {
   it("chips matched and unresolved scopes, leaves the unscoped default and legacy rows unlabelled, and offers packet inspection", async () => {
     const inspect = vi.fn();
-    show(<MessagePanel channel={channel} heardCounts={{}} regionKey="YOW" onAnalyze={inspect} />);
+    show(<MessagePanel channel={channel} regionKey="YOW" onAnalyze={inspect} />);
     expect(await screen.findByText("#yow")).toBeInTheDocument();
     expect(screen.getByText("Unknown scope")).toBeInTheDocument();
     expect(screen.queryByText("No transport scope")).not.toBeInTheDocument();
@@ -67,12 +67,12 @@ describe("channel scope evidence", () => {
     expect(inspect).toHaveBeenCalledTimes(1);
   });
   it("sizes the scope chip like the heard-count badge", async () => {
-    show(<MessagePanel channel={channel} heardCounts={{}} regionKey="YOW" />);
+    show(<MessagePanel channel={channel} regionKey="YOW" />);
     const chip = await screen.findByText("#yow");
     expect(chip).toHaveClass("border", "px-2", "py-0.5", "font-semibold");
   });
   it("switches French labels without refetching or changing protocol names", async () => {
-    show(<MessagePanel channel={channel} heardCounts={{}} regionKey="YOW" />);
+    show(<MessagePanel channel={channel} regionKey="YOW" />);
     await screen.findByText("#yow");
     await act(() => i18n.changeLanguage("fr"));
     expect(screen.getByText("Portée inconnue")).toBeInTheDocument();
@@ -89,7 +89,7 @@ describe("channel scope evidence", () => {
     fireEvent.click(screen.getByRole("button", { name: /Scope.*All scopes/ }));
     fireEvent.click(screen.getByRole("option", { name: "#yow", exact: true }));
     await waitFor(() =>
-      expect(getChannelMessagesPage).toHaveBeenLastCalledWith(1, expect.objectContaining({ scope: "#yow" })),
+      expect(getChannelMessagesPage).toHaveBeenLastCalledWith(1, expect.objectContaining({ scope: "#yow" }), expect.any(AbortSignal)),
     );
     await waitFor(() => expect(screen.queryByText("Unknown scope")).not.toBeInTheDocument());
     await waitFor(() => expect(client.getQueryData(["channel-messages", 1, "YOW", "#yow"])).toBeDefined());
@@ -122,12 +122,12 @@ describe("channel scope evidence", () => {
     expect(cache.pageParams).toEqual([undefined]);
     fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
     await waitFor(() =>
-      expect(getChannelMessagesPage).toHaveBeenLastCalledWith(1, expect.objectContaining({ scope: "#yow", cursor: 4 })),
+      expect(getChannelMessagesPage).toHaveBeenLastCalledWith(1, expect.objectContaining({ scope: "#yow", cursor: 4 }), expect.any(AbortSignal)),
     );
   });
   it("explains an empty filtered history", async () => {
     vi.mocked(getChannelMessagesPage).mockResolvedValue(page([]));
-    show(<MessagePanel channel={channel} heardCounts={{}} regionKey="YOW" scope="#yow" onScopeChange={() => {}} />);
+    show(<MessagePanel channel={channel} regionKey="YOW" scope="#yow" onScopeChange={() => {}} />);
     expect(await screen.findByText("No messages match #yow.")).toBeInTheDocument();
   });
   it("keeps messages received during history loading without an extra request", async () => {
@@ -154,7 +154,7 @@ describe("channel scope evidence", () => {
   });
   it("explains missing decryption keys without inventing a message scope", async () => {
     vi.mocked(getChannelMessagesPage).mockResolvedValue(page([]));
-    show(<MessagePanel channel={{ ...channel, keyKnown: false }} heardCounts={{}} regionKey="YOW" />);
+    show(<MessagePanel channel={{ ...channel, keyKnown: false }} regionKey="YOW" />);
     expect(
       await screen.findByText("Messages can't be decrypted without the channel key."),
     ).toBeInTheDocument();
@@ -177,7 +177,7 @@ describe("channel scope evidence", () => {
         index + 1,
       );
     });
-    show(<MessagePanel channel={channel} heardCounts={{}} regionKey="YOW" />);
+    show(<MessagePanel channel={channel} regionKey="YOW" />);
     await screen.findByText("History 0");
     for (let index = 1; index <= 21; index++) {
       fireEvent.click(screen.getByRole("button", { name: /Load older/ }));
@@ -193,12 +193,12 @@ describe("channel scope picker", () => {
 
   it("opens as a sheet on a phone and as a popover on desktop", async () => {
     setPhone(true);
-    const { unmount } = show(<MessagePanel channel={channel} heardCounts={{}} regionKey="YOW" scope="" onScopeChange={vi.fn()} />);
+    const { unmount } = show(<MessagePanel channel={channel} regionKey="YOW" scope="" onScopeChange={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: /Scope/ }));
     expect(screen.getByRole("dialog", { name: "Scope" })).toBeInTheDocument();
     unmount();
     setPhone(false);
-    show(<MessagePanel channel={channel} heardCounts={{}} regionKey="YOW" scope="" onScopeChange={vi.fn()} />);
+    show(<MessagePanel channel={channel} regionKey="YOW" scope="" onScopeChange={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: /Scope/ }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("listbox")).toBeInTheDocument();

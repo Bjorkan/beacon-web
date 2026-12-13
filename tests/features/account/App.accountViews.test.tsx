@@ -11,7 +11,7 @@ vi.mock("../../../src/api/ws-manager", () => ({
     }
     connect() {}
     disconnect() {}
-    updateSubscription() {}
+    updateSubscription() {} onNodeUpdate() { return () => {}; } onLagged() { return () => {}; }
   },
 }));
 vi.mock("../../../src/api/client", () => ({ getRegions: async () => [], getRegion: async () => ({ iatas: [] }), getScopes: async () => [] }));

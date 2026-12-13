@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, typ
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { isNotFound } from "../../api/client";
+import { observerRadioNodeQuery } from "../observers/observer-node";
 import { ACTION_BUTTON_CLASS } from "../../components/action-button";
 import { Badge } from "../../components/Badge";
 import { RoleChip, TypeChip } from "../../components/NodeChips";
@@ -21,7 +22,7 @@ import { usePacketDetail } from "../packets/usePacketDetail";
 import { Card, StatCard } from "../stats/cards";
 import { useChartColors } from "../stats/chartTheme";
 import { average } from "../stats/signal";
-import { DEFAULT_TELEMETRY_TILES, DEFAULT_TILES, OBSERVER_TILES, TELEMETRY_TILES, isSensorTile, resolveObserverNode, type AtlasPin, type AtlasSample, type AtlasRange, type AtlasView, type ObserverTile, type TelemetryTile } from "./atlas";
+import { DEFAULT_TELEMETRY_TILES, DEFAULT_TILES, OBSERVER_TILES, TELEMETRY_TILES, isSensorTile, type AtlasPin, type AtlasSample, type AtlasRange, type AtlasView, type ObserverTile, type TelemetryTile } from "./atlas";
 import { AtlasAlertBell } from "./AtlasAlerts";
 import { TilePicker } from "./TilePicker";
 import { PollerTiles } from "./PollerTiles";
@@ -237,9 +238,9 @@ export function AtlasCard({
 
   // An observer that now advertises becomes a node pin so the card gains the node views. A query,
   // not an effect, so the lookup runs once per poll rather than on every parent render.
+  const observerPublicKey = pin.kind === "observer" ? observer?.publicKey ?? null : null;
   const upgradeTo = useQuery({
-    queryKey: ["atlas-observer-node", pin.kind === "observer" ? (observer?.publicKey ?? null) : null],
-    queryFn: ({ signal }) => resolveObserverNode(observer!, signal),
+    ...observerRadioNodeQuery(observerPublicKey),
     // A cached key survives a rate limit; poll it only while the observer's own reads are enabled.
     enabled: pin.kind === "observer" && obs.observer.isEnabled && !!observer?.publicKey,
     staleTime: ATLAS_REFRESH_MS,

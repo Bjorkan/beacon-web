@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useMapLibre } from "./useMapLibre";
 import { useMapNodes } from "./useMapNodes";
@@ -25,13 +25,8 @@ import { useDisplayUnits, useFeatures } from "../../hooks/useFeatures";
 import { useRegion, useRegionSelection } from "../../hooks/useRegion";
 import { serializeSelection } from "../../hooks/region-selection";
 import { useTheme } from "../../hooks/useTheme";
-import { useWsNodeUpdateHandler } from "../../hooks/useWsHandlers";
-import { getIatas, getNodeNeighbors } from "../../api/client";
-import { upsertNodePages } from "../nodes/node-updates";
+import { iatasQuery, nodeNeighborsQuery } from "../../api/queries";
 import type { WsManager } from "../../api/ws-manager";
-import type { NodeSummary } from "../nodes/types";
-import type { CursorPage } from "../../types/api";
-import type { WsNodeUpdate } from "../../types/ws";
 
 const EMPTY_EDGES: FeatureCollection<LineString, NeighborEdgeProps> = { type: "FeatureCollection", features: [] };
 
@@ -142,35 +137,16 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
   const { iatas: selectedIatas, regionKey, isResolved } = useRegion();
   const { selection } = useRegionSelection();
   const regionPending = isResolved === false;
-  const queryClient = useQueryClient();
-  // marker/cluster icons are canvas-drawn from the active --palette-* vars, so useMapNodes has to
-  // re-register them whenever the palette changes: on a theme switch, and once on load when the async
-  // themes populate (from [] -> filled).
-  const { themeId, themes } = useTheme();
-  const themeKey = themes.length ? themeId : "";
-  const { data: iatas } = useQuery({ queryKey: ["iatas"], queryFn: getIatas, staleTime: 60_000 });
+  // Canvas marker and cluster icons must be regenerated when the palette is applied, even
+  // when the saved theme ID is unchanged on startup.
+  const { themeId, paletteRev } = useTheme();
+  const themeKey = `${themeId}:${paletteRev}`;
+  const { data: iatas } = useQuery(iatasQuery());
 
-  // nodes for the selected region (its own key, independent of the Nodes-table filters/page cap).
-  // Pages in 50 at a time so the map fills batch by batch; nodesKey matches the hook's query key.
-  const nodesKey = useMemo(() => ["map-nodes", regionKey], [regionKey]);
+  // The map and mesh graph share a region-wide cache, independent of Nodes-table filters.
+  // RegionWatcher keeps it live; pages arrive incrementally.
   const { nodes, loadedCount, isPaging, isError: nodesError } = useMapNodesData(selectedIatas, regionKey, { enabled: !regionPending });
 
-  // patch-or-insert the live update into the paged node cache (the shared helper preserves refs
-  // when nothing changed, so a same-values re-advert doesn't trigger a full map repaint); brand-new
-  // nodes are appended from the event itself since the cache never refetches on its own.
-  const handleNodeUpdate = useCallback(
-    (data: WsNodeUpdate["data"]) => {
-      queryClient.setQueryData<InfiniteData<CursorPage<NodeSummary>>>(nodesKey, (old) =>
-        upsertNodePages(old, data),
-      );
-      // mirror NodeTable: refresh the shared detail panel when the open node changes live
-      if (selectedNodeId === data.nodeId) {
-        queryClient.invalidateQueries({ queryKey: ["node", data.nodeId] });
-      }
-    },
-    [queryClient, nodesKey, selectedNodeId],
-  );
-  useWsNodeUpdateHandler(wsManager, handleNodeUpdate);
 
   // split memos: rebuild the FeatureCollection only when nodes change; a type-filter change just
   // re-filters the already-built collection instead of re-running the full transform over all nodes
@@ -209,10 +185,8 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
   // detail endpoint carries (the list's neighborIds are bare uuids). Shares the panel's query cache
   // (same key), so selecting a node — which opens the panel — usually has this already warm.
   const { data: focusNeighbors } = useQuery({
-    queryKey: ["node-neighbors", selectedNodeId],
-    queryFn: ({ signal }) => getNodeNeighbors(selectedNodeId!, signal),
+    ...nodeNeighborsQuery(selectedNodeId),
     enabled: shownNeighborLines === "selected" && !!selectedNodeId,
-    staleTime: 30_000,
   });
 
   // "on" is a pure client-side render over already-loaded nodes (neighborIds ship with every map

@@ -12,14 +12,14 @@ export function ResendForm({ email, label, variant = "outline", onSent }: { emai
   const { t } = useTranslation();
   const [typed, setTyped] = useState("");
   const address = email ?? typed.trim();
-  const resend = useMutation({ mutationFn: () => auth.resendVerification(address), onSuccess: () => onSent(address) });
+  const resend = useMutation({ mutationFn: (submittedAddress: string) => auth.resendVerification(submittedAddress), onSuccess: (_, submittedAddress) => onSent(submittedAddress), retry: false, networkMode: "always" });
 
   return (
     <form
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (address) resend.mutate();
+        if (address && !resend.isPending) resend.mutate(address);
       }}
     >
       {email === undefined && (

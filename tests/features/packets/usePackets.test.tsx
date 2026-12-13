@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, type InfiniteData } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { usePackets } from "../../../src/features/packets/usePackets";
 import { matchesFilters } from "../../../src/features/packets/usePacketFilters";
 import { EMPTY_FILTERS } from "../../../src/features/packets/types";
 import type { PacketServerFilter } from "../../../src/features/packets/types";
-import type { PacketSummary } from "../../../src/types/api";
+import type { CursorPage, PacketSummary, PageParam } from "../../../src/types/api";
 import type { WsPacketObservation } from "../../../src/types/ws";
+import { LIVE_BUFFER_CAP } from "../../../src/lib/constants";
 import { noteRateLimited, noteRequestOk } from "../../../src/api/rate-limit";
 
 const region: { iatas: string[] | undefined; regionKey: string; isResolved: boolean } = { iatas: ["YOW"], regionKey: "YOW", isResolved: true };
@@ -72,6 +73,21 @@ describe("usePackets gap healing", () => {
     expect(getPackets.mock.calls[0]![1]).toEqual({ cursor: undefined });
   });
 
+  it("refreshes a previously visited region without replaying its history", async () => {
+    const view = renderHook(() => usePackets(), { wrapper });
+    await waitFor(() => expect(view.result.current.isFetching).toBe(false));
+    const stale = { pages: [{ items: [packet("stale")], nextCursor: 1, hasMore: true }, { items: [packet("older")], nextCursor: null, hasMore: false }], pageParams: [undefined, 1] };
+    qc.setQueryData(["packets", "YUL"], stale);
+    getPackets.mockClear();
+    try {
+      Object.assign(region, { iatas: ["YUL"], regionKey: "YUL" });
+      view.rerender();
+      await waitFor(() => expect(qc.getQueryData<{ pages: unknown[] }>(["packets", "YUL"])?.pages).toHaveLength(1));
+      expect(getPackets).toHaveBeenCalledTimes(1);
+      expect(getPackets.mock.calls[0]![0]).toEqual(["YUL"]);
+    } finally { Object.assign(region, { iatas: ["YOW"], regionKey: "YOW" }); }
+  });
+
   it("resets to a single first-page fetch on a lagged notice (no page-by-page storm)", async () => {
     const { result } = renderHook(() => usePackets(), { wrapper });
     await waitFor(() => expect(getPackets).toHaveBeenCalledTimes(1));
@@ -90,7 +106,7 @@ describe("usePackets gap healing", () => {
     expect(result.current.laggedCount).toBe(5);
   });
 
-  it("skips the lag reset while the API is rate-limiting us, but still counts the drop", async () => {
+  it("defers the lag reset while the API is rate-limiting us and resumes when the cooldown clears", async () => {
     const { result } = renderHook(() => usePackets(), { wrapper });
     await waitFor(() => expect(getPackets).toHaveBeenCalledTimes(1));
 
@@ -100,11 +116,12 @@ describe("usePackets gap healing", () => {
     act(() => {
       result.current.handleLagged({ v: 1, type: "lagged", droppedCount: 5, since: 0, lastObservationId: 0 });
     });
-    noteRequestOk();
-
     expect(getPackets).not.toHaveBeenCalled();
     expect(qc.getQueryData<{ pages: unknown[] }>(["packets", "YOW"])?.pages).toHaveLength(3);
     expect(result.current.laggedCount).toBe(5);
+    act(() => noteRequestOk());
+    await waitFor(() => expect(qc.getQueryData<{ pages: unknown[] }>(["packets", "YOW"])?.pages).toHaveLength(1));
+    expect(getPackets).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -529,6 +546,37 @@ describe("usePackets freeze while scrolled away", () => {
     expect(result.current.allPackets.map((p) => p.packetHash)).toEqual(["p2", "p1"]);
   });
 
+  it("counts arrivals after the live buffer reaches its capacity", async () => {
+    const { result, rerender } = await mount();
+    act(() => {
+      for (let i = 0; i < 500; i++) result.current.handlePacketObservation(observation(`p${i}`));
+      flushRaf();
+      result.current.acknowledgeNewPackets();
+    });
+    rerender({ frozen: true });
+    act(() => {
+      result.current.handlePacketObservation(observation("new"));
+      flushRaf();
+    });
+    expect(result.current.newPacketCount).toBe(1);
+    expect(result.current.allPackets).toHaveLength(500);
+    rerender({ frozen: false });
+    expect(result.current.allPackets[0]?.packetHash).toBe("new");
+  });
+
+  it("does not mutate published observer snapshots", async () => {
+    const { result } = await mount();
+    const first = observation("p1");
+    act(() => { result.current.handlePacketObservation(first); flushRaf(); });
+    const before = result.current.observersByHash;
+    const beforeSet = before.get("p1");
+    const second = { ...first, observation: { ...first.observation, observerId: "another-observer" } };
+    act(() => { result.current.handlePacketObservation(second); flushRaf(); });
+    expect(beforeSet?.has("another-observer")).toBe(false);
+    expect(result.current.observersByHash).not.toBe(before);
+    expect(result.current.observersByHash.get("p1")?.has("another-observer")).toBe(true);
+  });
+
   it("clears the new-packet count on acknowledge", async () => {
     const { result } = await mount();
 
@@ -561,7 +609,7 @@ describe("usePackets while the region loads", () => {
 
     Object.assign(region, { iatas: ["YOW"], regionKey: "YOW", isResolved: true });
     rerender();
-    await waitFor(() => expect(getPackets).toHaveBeenCalledWith(["YOW"], expect.anything()));
+    await waitFor(() => expect(getPackets).toHaveBeenCalledWith(["YOW"], expect.anything(), expect.any(AbortSignal)));
   });
 });
 
@@ -711,6 +759,70 @@ describe("usePackets lag merge", () => {
     expect(hashes(result)).toEqual(["new2", "new1", "a1", "b2", "c3"]);
     expect(pages()).toHaveLength(3);
     expect(getPackets).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not mistake an overlap with post-gap live packets for continuous history", async () => {
+    const { result } = await scrolledList();
+    act(() => result.current.handlePacketObservation(observation("live-only")));
+    act(() => flushRaf());
+    getPackets.mockResolvedValue({ items: [packet("live-only"), packet("missed")], nextCursor: 999, hasMore: true });
+    await act(async () => { await result.current.handleLagged(lag); });
+    expect(pages()).toHaveLength(1);
+    expect(hashes(result)).toEqual(["live-only", "missed"]);
+  });
+
+  it("queues one trailing head fetch when further lag arrives in flight", async () => {
+    const { result } = await scrolledList();
+    let release!: (value: unknown) => void;
+    getPackets.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    getPackets.mockResolvedValue({ items: [packet("later"), packet("first"), packet("a1")], nextCursor: 999, hasMore: true });
+    await act(async () => {
+      const first = result.current.handleLagged(lag);
+      await result.current.handleLagged(lag);
+      await result.current.handleLagged(lag);
+      release({ items: [packet("first"), packet("a1")], nextCursor: 999, hasMore: true });
+      await first;
+    });
+    act(() => flushRaf());
+    expect(getPackets).toHaveBeenCalledTimes(2);
+    expect(hashes(result)).toEqual(["later", "first", "a1", "b2", "c3"]);
+  });
+
+  it("keeps recovered head entries when an older page fetch captured the previous chain", async () => {
+    const { result } = await scrolledList();
+    const key = ["packets", "YOW"];
+    type History = InfiniteData<CursorPage<PacketSummary> & { recoveredHead?: PacketSummary[] }, PageParam<number> | undefined>;
+    act(() => {
+      qc.setQueryData<History>(key, old => old && ({ ...old, pages: old.pages.map((p, i) => i === 2 ? { ...p, nextCursor: 50, hasMore: true } : p) }));
+    });
+    await waitFor(() => expect(result.current.hasNextPage).toBe(true));
+    let release!: (value: CursorPage<PacketSummary>) => void;
+    getPackets.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    let older!: ReturnType<typeof result.current.fetchNextPage>;
+    act(() => { older = result.current.fetchNextPage(); });
+    await waitFor(() => expect(getPackets).toHaveBeenCalledTimes(1));
+    getPackets.mockResolvedValueOnce({ items: [packet("recovered"), packet("a1")], nextCursor: 999, hasMore: true });
+    await act(async () => { await result.current.handleLagged(lag); });
+    await act(async () => {
+      release({ items: [packet("d4")], nextCursor: null, hasMore: false });
+      await older;
+    });
+    const history = qc.getQueryData<History>(key);
+    expect(history?.pages).toHaveLength(4);
+    expect(history?.pages[0]?.recoveredHead?.map(p => p.packetHash)).toEqual(["recovered"]);
+    expect(history?.pages[3]?.items.map(p => p.packetHash)).toEqual(["d4"]);
+  });
+
+  it("retains recovered REST packets in Query after the live buffer fills", async () => {
+    const { result } = await scrolledList();
+    getPackets.mockResolvedValue({ items: [packet("recovered"), packet("a1")], nextCursor: 999, hasMore: true });
+    await act(async () => { await result.current.handleLagged(lag); });
+    act(() => {
+      for (let i = 0; i <= LIVE_BUFFER_CAP; i++) result.current.handlePacketObservation(observation(`later-${i}`));
+      flushRaf();
+    });
+    expect(hashes(result)).toContain("recovered");
+    expect(pages()).toHaveLength(3);
   });
 
   it("starts over from the newest page alone when it leaves a hole", async () => {

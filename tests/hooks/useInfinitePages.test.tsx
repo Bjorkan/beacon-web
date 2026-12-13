@@ -63,6 +63,17 @@ describe("useInfinitePages", () => {
     expect(result.current.items.map(rowId)).toEqual(["a", "b", "c"]); // b not doubled
   });
 
+  it("stops automatic paging when the server repeats a cursor", async () => {
+    const queryFn = vi.fn()
+      .mockResolvedValueOnce({ items: [row("a")], nextCursor: 5, hasMore: true })
+      .mockResolvedValue({ items: [row("b")], nextCursor: 5, hasMore: true });
+    const { result } = renderHook(() => useInfinitePages({ queryKey: ["repeat-cursor"], queryFn, getId: rowId }), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.isPaging).toBe(false));
+    expect(result.current.items).toEqual([row("a"), row("b")]);
+    expect(result.current.hasMore).toBe(false);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+  });
+
   it("stops without looping when a page fetch fails", async () => {
     const queryFn = vi.fn();
     queryFn
@@ -122,6 +133,28 @@ describe("useInfinitePages", () => {
 
     await waitFor(() => expect(result.current.items.map(rowId)).toEqual(["a"]));
     expect(result.current.isError).toBe(false);
+  });
+
+  it("does not cancel an in-flight refetch when loading another page", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryKey = ["paging-concurrency"];
+    let release!: (value: { items: Row[]; nextCursor: number; hasMore: boolean }) => void;
+    const queryFn = vi.fn()
+      .mockResolvedValueOnce({ items: [row("a")], nextCursor: 1, hasMore: true })
+      .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+      .mockResolvedValueOnce({ items: [row("b")], nextCursor: null, hasMore: false });
+    const { result } = renderHook(() => useInfinitePages({ queryKey, queryFn, getId: rowId, auto: false }), { wrapper: wrapperWith(client) });
+    await waitFor(() => expect(result.current.items).toEqual([row("a")]));
+    act(() => { void client.refetchQueries({ queryKey, exact: true }); });
+    await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.isPaging).toBe(true));
+    act(() => { result.current.loadMore(); result.current.loadMore(); });
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    await act(async () => { release({ items: [row("a2")], nextCursor: 2, hasMore: true }); });
+    await waitFor(() => expect(result.current.items).toEqual([row("a2")]));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.items).toEqual([row("a2"), row("b")]));
+    expect(queryFn).toHaveBeenNthCalledWith(3, { cursor: 2 }, expect.any(AbortSignal));
   });
 
   it("with auto:false, loads only the first page until loadMore is called", async () => {

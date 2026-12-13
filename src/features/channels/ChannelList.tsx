@@ -11,6 +11,7 @@ import { SkeletonRows } from "../../components/SkeletonRows";
 import { ChannelSidebar } from "./ChannelSidebar";
 import { ChannelFilterBar } from "./ChannelFilterBar";
 import { MessagePanel } from "./MessagePanel";
+import { asLiveMessage, mergeLiveMessages, mergeMessageCount, type CachedChannelMessage } from "./message-cache";
 import { filterChannels, type ChannelKeyFilter, type ChannelHashtagFilter } from "./channel-filters";
 import type { ChannelMessage, ChannelPage, ChannelSummary } from "./types";
 import type { CursorPage } from "../../types/api";
@@ -23,15 +24,10 @@ interface ChannelListProps {
 
 // keyed channels are few, so they load in big pages; the rest page on demand
 const KEYED_PAGE_SIZE = 200;
-const nextChannelPage = (last: ChannelPage) => last.hasMore ? last.nextPageCursor ?? last.nextCursor ?? undefined : undefined;
-
-function appendMessages(old: InfiniteData<CursorPage<ChannelMessage>> | undefined, messages: ChannelMessage[]) {
-  if (!old) return old;
-  const known = new Set(old.pages.flatMap((page) => page.items.map((message) => message.packetHash)));
-  const added = messages.filter((message) => !known.has(message.packetHash));
-  if (!added.length) return old;
-  return { ...old, pages: old.pages.map((page, index) => index === 0 ? { ...page, items: [...page.items, ...added] } : page) };
-}
+const nextChannelPage = (last: ChannelPage, _pages: ChannelPage[], _lastParam: number | string | undefined, params: (number | string | undefined)[]) => {
+  const next = last.hasMore ? (last.nextPageCursor || last.nextCursor) ?? undefined : undefined;
+  return params.includes(next) ? undefined : next;
+};
 
 export function ChannelList({ wsManager, onAnalyze }: ChannelListProps) {
   const { t } = useTranslation();
@@ -40,8 +36,8 @@ export function ChannelList({ wsManager, onAnalyze }: ChannelListProps) {
   const isMobile = useIsMobile();
   // Keep the open channel available when a directory page is evicted or refreshed.
   const [selection, setSelection] = useState<ChannelSummary | null>(null);
+  const [selectionRegion, setSelectionRegion] = useState(regionKey);
   const selectedId = selection?.id ?? null;
-  const [heardCounts, setHeardCounts] = useState<Record<string, number>>({});
   const [messageScope, setMessageScope] = useState("");
   const [search, setSearch] = useState("");
   const [searchField, setSearchField] = useState("name");
@@ -50,15 +46,26 @@ export function ChannelList({ wsManager, onAnalyze }: ChannelListProps) {
   // tied to the region it was opened in, so a region switch never fetches the new region's other channels
   const [othersRegion, setOthersRegion] = useState<string | null>(null);
   const showOthers = othersRegion === regionKey;
+  // Reset the selection before children commit, so the old channel is never queried with the
+  // new region key. The effect below clears ingress state before it can flush into that key.
+  if (selectionRegion !== regionKey) {
+    setSelectionRegion(regionKey);
+    setSelection(null);
+    setMessageScope("");
+    setSearch("");
+    setKeyFilter("");
+    setHashtagFilter("");
+  }
   const queryClient = useQueryClient();
   const refreshPending = useRef(false);
-  const pendingMessages = useRef(new Map<string, ChannelMessage>());
+  const pendingMessages = useRef(new Map<string, CachedChannelMessage>());
   const messagesOverflowed = useRef(false);
   const messageKey = useMemo(() => ["channel-messages", selectedId, regionKey, messageScope], [selectedId, regionKey, messageScope]);
   const messageFetching = useIsFetching({ queryKey: messageKey, exact: true });
 
   const flushPending = useCallback(() => {
-    if (queryClient.isFetching({ queryKey: messageKey, exact: true })) return;
+    const state = queryClient.getQueryState(messageKey);
+    if (state && state.fetchStatus !== "idle") return;
     if (messagesOverflowed.current) {
       if (isRateLimited()) return;
       messagesOverflowed.current = false;
@@ -68,16 +75,9 @@ export function ChannelList({ wsManager, onAnalyze }: ChannelListProps) {
       // Merge live arrivals after history settles so its older snapshot cannot erase them.
       const queued = [...pendingMessages.current.values()];
       pendingMessages.current.clear();
-      queryClient.setQueryData<InfiniteData<CursorPage<ChannelMessage>>>(messageKey, (old) => appendMessages(old, queued));
+      queryClient.setQueryData<InfiniteData<CursorPage<ChannelMessage>>>(messageKey, (old) => mergeLiveMessages(old, queued));
     }
   }, [messageKey, queryClient]);
-
-  useEffect(() => {
-    flushPending();
-  }, [messageFetching, flushPending]);
-
-  // An overflow parked behind a 429 would otherwise sit until the user switches channel.
-  useEffect(() => subscribeRateLimit(flushPending), [flushPending]);
 
   const prevRegion = useRef(regionKey);
   useEffect(() => {
@@ -86,28 +86,31 @@ export function ChannelList({ wsManager, onAnalyze }: ChannelListProps) {
       refreshPending.current = false;
       pendingMessages.current.clear();
       messagesOverflowed.current = false;
-      setSelection(null);
-      setHeardCounts({});
-      setMessageScope("");
-      setSearch("");
-      setKeyFilter("");
-      setHashtagFilter("");
     }
   }, [regionKey]);
 
+  useEffect(() => {
+    flushPending();
+  }, [messageFetching, flushPending]);
+
+  // An overflow parked behind a 429 would otherwise sit until the user switches channel.
+  useEffect(() => subscribeRateLimit(flushPending), [flushPending]);
+
   const keyedKey = useMemo(() => ["channels", regionKey, "keyed"], [regionKey]);
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes the resolved IATAs and is shared with live cache patches.
   const keyed = useInfiniteQuery({
     queryKey: keyedKey,
-    queryFn: ({ pageParam }) => getChannels({ iatas, cursor: pageParam, keyKnown: true, limit: KEYED_PAGE_SIZE }),
+    queryFn: ({ pageParam, signal }) => getChannels({ iatas, cursor: pageParam, keyKnown: true, limit: KEYED_PAGE_SIZE }, signal),
     initialPageParam: undefined as number | string | undefined,
     getNextPageParam: nextChannelPage,
     staleTime: 60_000,
     enabled: !regionPending,
   });
   const keyedLoading = keyed.isLoading || regionPending;
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes the resolved IATAs and is shared with live cache patches.
   const others = useInfiniteQuery({
     queryKey: ["channels", regionKey, "other"],
-    queryFn: ({ pageParam }) => getChannels({ iatas, cursor: pageParam, keyKnown: false }),
+    queryFn: ({ pageParam, signal }) => getChannels({ iatas, cursor: pageParam, keyKnown: false }, signal),
     initialPageParam: undefined as number | string | undefined,
     getNextPageParam: nextChannelPage,
     staleTime: 60_000,
@@ -116,10 +119,10 @@ export function ChannelList({ wsManager, onAnalyze }: ChannelListProps) {
 
   // A server without the keyKnown filter mixes unkeyed channels in; don't page through all of them.
   const keyedUnfiltered = keyed.data?.pages.some((p) => p.items.some((ch) => !ch.keyKnown)) ?? false;
-  const { hasNextPage: keyedHasMore, isFetching: keyedFetching, isError: keyedError, fetchNextPage: fetchKeyed } = keyed;
+  const { hasNextPage: keyedHasMore, isFetching: keyedFetching, fetchStatus: keyedFetchStatus, isError: keyedError, fetchNextPage: fetchKeyed } = keyed;
   useEffect(() => {
-    if (keyedHasMore && !keyedFetching && !keyedError && !keyedUnfiltered) void fetchKeyed();
-  }, [keyedHasMore, keyedFetching, keyedError, keyedUnfiltered, fetchKeyed]);
+    if (!regionPending && keyedHasMore && keyedFetchStatus === "idle" && !keyedError && !keyedUnfiltered) void fetchKeyed({ cancelRefetch: false });
+  }, [regionPending, keyedHasMore, keyedFetchStatus, keyedError, keyedUnfiltered, fetchKeyed]);
 
   useEffect(() => {
     if (!keyedFetching && refreshPending.current) {
@@ -147,7 +150,6 @@ export function ChannelList({ wsManager, onAnalyze }: ChannelListProps) {
     pendingMessages.current.clear();
     messagesOverflowed.current = false;
     setSelection(channels.find((ch) => ch.id === id) ?? null);
-    setHeardCounts({});
   }, [channels]);
 
   const handleScopeChange = useCallback((scope: string) => {
@@ -200,22 +202,21 @@ export function ChannelList({ wsManager, onAnalyze }: ChannelListProps) {
 
       const selected = cachedChannels.find((ch) => ch.id === selectedId) ?? selection;
       if (selected && matchesChannel(selected) && (!messageScope || data.scope === messageScope)) {
-        if (queryClient.isFetching({ queryKey: messageKey, exact: true }) || !queryClient.getQueryData(messageKey)) {
+        const state = queryClient.getQueryState(messageKey);
+        if (state?.fetchStatus !== "idle" || state.data === undefined) {
           if (pendingMessages.current.size >= LIVE_BUFFER_CAP && !pendingMessages.current.has(data.packetHash)) {
             messagesOverflowed.current = true;
-          } else pendingMessages.current.set(data.packetHash, data);
+          } else {
+            const previous = pendingMessages.current.get(data.packetHash);
+            pendingMessages.current.set(data.packetHash, previous ? mergeMessageCount(previous, data) : asLiveMessage(data));
+          }
         }
         // A fresh arrival is the only signal left once idle-and-overflowed, so try recovery here too.
         flushPending();
-        // The WS event has no retained observation total; repeats do not add observers.
-        setHeardCounts((prev) => ({
-          ...prev,
-          [data.packetHash]: Math.max(prev[data.packetHash] ?? 0, data.observationCount ?? 1),
-        }));
         // Append to the retained newest page; browsing older history must not evict it.
         queryClient.setQueryData<InfiniteData<CursorPage<ChannelMessage>>>(
           messageKey,
-          (old) => appendMessages(old, [data]),
+          (old) => mergeLiveMessages(old, [data]),
         );
       }
     },
@@ -264,7 +265,7 @@ export function ChannelList({ wsManager, onAnalyze }: ChannelListProps) {
             ) : !others.isEnabled ? (
               !keyedLoading && <PagerButton onClick={() => setOthersRegion(regionKey)}>{t("channels.loadOthers")}</PagerButton>
             ) : (others.hasNextPage || others.isError) && (
-              <PagerButton disabled={others.isFetching} onClick={() => void (others.hasNextPage ? others.fetchNextPage() : others.refetch())}>
+              <PagerButton disabled={others.isFetching} onClick={() => void (others.hasNextPage ? others.fetchNextPage({ cancelRefetch: false }) : others.refetch({ cancelRefetch: false }))}>
                 {others.isFetching ? t("channels.loadingChannels") : others.isError ? t("channels.retryChannels") : t("channels.loadMore")}
               </PagerButton>
             )}
@@ -273,7 +274,6 @@ export function ChannelList({ wsManager, onAnalyze }: ChannelListProps) {
         {(!isMobile || selectedChannel !== null) && (
           <MessagePanel
             channel={selectedChannel}
-            heardCounts={heardCounts}
             iatas={iatas}
             regionKey={regionKey}
             scope={messageScope}

@@ -50,6 +50,12 @@ export function rateLimitWaitMs(error: unknown): number | undefined {
 // App-wide "the API is throttling us" flag: fed by the fetch wrapper, read by the header badge.
 
 let limitedUntil: number | null = null;
+let limitGeneration = 0;
+
+// Capture before dispatch. An older in-flight success is not evidence that a later 429 has cleared.
+export function rateLimitGeneration(): number {
+  return limitGeneration;
+}
 let expiry: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
 
@@ -58,6 +64,7 @@ function notify(): void {
 }
 
 export function noteRateLimited(retryAfterMs: number = RATE_LIMIT_DEFAULT_MS): void {
+  limitGeneration++;
   const until = Date.now() + retryAfterMs;
   if (limitedUntil !== null && until <= limitedUntil) return;
   limitedUntil = until;
@@ -74,8 +81,8 @@ function clearRateLimit(): void {
   notify();
 }
 
-export function noteRequestOk(): void {
-  clearRateLimit();
+export function noteRequestOk(generation = limitGeneration): void {
+  if (generation === limitGeneration) clearRateLimit();
 }
 
 export function getRateLimitedUntil(): number | null {

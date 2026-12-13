@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, within, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { applyLiveNodeUpdate } from "../../../src/api/live-query-cache";
 import { NodeTable } from "../../../src/features/nodes/NodeTable";
 import { getNodesPage } from "../../../src/api/client";
 import i18n from "../../../src/i18n";
@@ -187,6 +188,7 @@ describe("NodeTable server order", () => {
         <NodeTable wsManager={wsManager} selectedNodeId={null} onSelectNode={vi.fn()} />
       </QueryClientProvider>,
     );
+    return client;
   }
   const names = () => screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0]!.textContent);
   const header = (name: RegExp) => within(screen.getByRole("table")).queryByRole("button", { name });
@@ -254,10 +256,14 @@ describe("NodeTable server order", () => {
       let push: (data: WsNodeUpdate["data"]) => void = () => {};
       const ws = { onNodeUpdate: (handler: typeof push) => { push = handler; return () => {}; } } as unknown as WsManager;
       const hourAgo = Date.now() - 3_600_000;
-      mountPages(() => sortedPage([node({ id: "a", name: "Alpha", lastSeen: hourAgo }), node({ id: "b", name: "Bravo", lastSeen: hourAgo - 60_000 })]), ws);
+      const client = mountPages(() => sortedPage([node({ id: "a", name: "Alpha", lastSeen: hourAgo }), node({ id: "b", name: "Bravo", lastSeen: hourAgo - 60_000 })]), ws);
       const row = async (name: string) => (await screen.findByText(name)).closest("tr")!;
       expect(await row("Bravo")).toHaveTextContent("1h ago");
-      act(() => push({ nodeId: "b", publicKey: "aabbccdd", name: "Bravo", nodeType: 2, nodeTypeName: "REPEATER", iata: "YVR", isObserver: false, iatas: [] }));
+      act(() => {
+        const data = { nodeId: "b", publicKey: "aabbccdd", name: "Bravo", nodeType: 2, nodeTypeName: "REPEATER", iata: "YVR", isObserver: false, iatas: [] };
+        applyLiveNodeUpdate(client, "YVR", data);
+        push(data);
+      });
       expect(await row("Bravo")).toHaveTextContent("0s ago");
       expect(await row("Alpha")).toHaveTextContent("1h ago");
       expect(names()).toEqual(["Alpha", "Bravo"]);
@@ -389,7 +395,11 @@ describe("NodeTable role icons", () => {
     await screen.findByText("Pulse");
     await pickPoller("Yes");
     await screen.findByText("Pulse");
-    act(() => push({ nodeId: "b", publicKey: "aabbccdd", name: "Pulse", nodeType: 2, nodeTypeName: "REPEATER", iata: "YVR", isObserver: true, isPoller: false, iatas: [] }));
+    act(() => {
+      const data = { nodeId: "b", publicKey: "aabbccdd", name: "Pulse", nodeType: 2, nodeTypeName: "REPEATER", iata: "YVR", isObserver: true, isPoller: false, iatas: [] };
+      applyLiveNodeUpdate(client, "YVR", data);
+      push(data);
+    });
     await waitFor(() => expect(screen.queryByText("Pulse")).not.toBeInTheDocument());
   });
 

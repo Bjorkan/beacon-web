@@ -677,6 +677,28 @@ describe("error responses", () => {
     expect(getRateLimitedUntil()).toBe(1_000_000 + RATE_LIMIT_DEFAULT_MS);
   });
 
+  it("does not clear a newer 429 when an older successful request completes", async () => {
+    let release!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { release = resolve; }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(limited), { status: 429, headers: { "Retry-After": "12" } })));
+    const old = getScopes();
+    await expect(getScopes()).rejects.toMatchObject({ status: 429 });
+    const until = getRateLimitedUntil();
+    expect(until).not.toBeNull();
+    release(new Response("[]"));
+    await old;
+    expect(getRateLimitedUntil()).toBe(until);
+    mockFetchOnce([]);
+    await getScopes();
+    expect(getRateLimitedUntil()).toBeNull();
+  });
+
+  it("preserves HTTP error metadata even if the body is literal null", async () => {
+    mockError(503, null);
+    await expect(getScopes()).rejects.toMatchObject({ name: "ApiError", status: 503, code: "unknown" });
+  });
+
   it("the next successful request clears the rate-limited state", async () => {
     mockError(429, limited);
     await getScopes().catch(() => {});

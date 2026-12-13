@@ -82,8 +82,9 @@ src/
 ## Architecture
 
 - **Region-driven**: All data queries and WS subscriptions are scoped to an IATA region code. Changing region resets the cache and resubscribes.
-- **Live + historical merge**: WebSocket pushes live packets into a `LivePacketStore` buffer (capped at 500). Historical data comes from cursor-paginated REST via `useInfiniteQuery` (max 20 pages). Both are merged and deduped at render time.
-- **Packet filtering**: Payload-type, route-type and scope filters are sent to the server and added to the query key, so paging walks the full filtered history. The observer filter and hash/path search stay client-side; one `useMemo` predicate runs over the merged list, so live packets are filtered too.
+- **Live + historical merge**: WebSocket pushes live packets into a `LivePacketStore` buffer (capped at 500). Historical data comes from cursor-paginated REST via `useInfiniteQuery`; loaded pages are retained while browsing so the newest page is not evicted. Both are merged and deduped at render time.
+- **Packet filtering**: Payload-type, route-type, scope and supported hash-prefix filters are sent to the server and added to the query key, so paging walks the full filtered history. Observer and path filters and other hash searches stay client-side; one `useMemo` predicate runs over the merged list, so live packets are filtered too.
+- **Query ownership**: [Query architecture and intentional exceptions](docs/query-architecture.md) describes the server-state, transport, live reconciliation and compatibility boundaries.
 - **Reconnect with jitter**: Exponential backoff with +/-25% random jitter prevents thundering herd on server bounce.
 
 ## Documentation

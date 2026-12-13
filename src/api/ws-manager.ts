@@ -11,6 +11,61 @@ import {
 // attempt index at which the backoff first reaches WS_RECONNECT_MAX_MS
 const CAP_ATTEMPT = Math.ceil(Math.log2(WS_RECONNECT_MAX_MS / WS_RECONNECT_BASE_MS));
 
+// Validate the envelope and the fields needed to identify and dispatch an event. Optional
+// payload fields remain forward-compatible with older and newer server releases.
+const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+function parseServerMessage(raw: unknown): WsServerMessage | undefined {
+  if (typeof raw !== "string") return undefined;
+  let msg: unknown;
+  try { msg = JSON.parse(raw); } catch { return undefined; }
+  if (!record(msg) || msg.v !== 1) return undefined;
+  switch (msg.type) {
+    case "hello":
+      if (!finite(msg.serverTime) || typeof msg.connectionId !== "string") return undefined;
+      break;
+    case "subscribed":
+      if (typeof msg.id !== "string" || typeof msg.subscriptionId !== "string") return undefined;
+      break;
+    case "configured":
+    case "unsubscribed":
+    case "pong":
+      if (typeof msg.id !== "string") return undefined;
+      break;
+    case "lagged":
+      if (!finite(msg.droppedCount) || msg.droppedCount < 0 || !finite(msg.since)) return undefined;
+      break;
+    case "event": {
+      const data = msg.data;
+      if (!record(data)) return undefined;
+      switch (msg.event) {
+        case "packetObservation":
+          if (typeof data.packetHash !== "string" || !record(data.packet) || !record(data.observation) ||
+              !finite(data.packet.payloadType) || !finite(data.packet.routeType) || !finite(data.packet.observationCount) ||
+              typeof data.observation.observerId !== "string" || typeof data.observation.iata !== "string" || !finite(data.observation.heardAt)) return undefined;
+          break;
+        case "channelMessage":
+          if (typeof data.packetHash !== "string" || typeof data.channelHash !== "string" ||
+              typeof data.senderName !== "string" || typeof data.content !== "string" || !finite(data.sentAt)) return undefined;
+          break;
+        case "observerStatus":
+          if (typeof data.observerId !== "string" || typeof data.online !== "boolean") return undefined;
+          break;
+        case "nodeUpdate":
+          if (typeof data.nodeId !== "string" || typeof data.publicKey !== "string" || !finite(data.nodeType) ||
+              typeof data.nodeTypeName !== "string" || !Array.isArray(data.iatas)) return undefined;
+          break;
+        default: return undefined;
+      }
+      break;
+    }
+    case "error": break;
+    default: return undefined;
+  }
+  return msg as unknown as WsServerMessage;
+}
+
 // handler types and status
 
 export type WsStatus = "connected" | "connecting" | "disconnected" | "error";
@@ -183,14 +238,8 @@ export class WsManager {
     };
 
     this.ws.onmessage = (e: MessageEvent) => {
-      let msg: WsServerMessage;
-      try {
-        msg = JSON.parse(e.data as string) as WsServerMessage;
-      } catch {
-        // FIXME: should probably log parse failures somewhere
-        return;
-      }
-      this.handleMessage(msg);
+      const msg = parseServerMessage(e.data);
+      if (msg) this.handleMessage(msg);
     };
 
     this.ws.onclose = (e: CloseEvent) => {
@@ -248,6 +297,14 @@ export class WsManager {
 
       case "event":
         this.lastEventTimestamp = this.lastHeardAt = Date.now();
+        // An event already queued by the previous subscription may arrive after a region change.
+        // The channel protocol does not carry an IATA, so only reject events we can identify.
+        if (this.filter?.iatas?.length === 0) break;
+        if (this.filter?.iatas) {
+          const iata = msg.event === "packetObservation" ? msg.data.observation.iata
+            : msg.event === "channelMessage" ? undefined : msg.data.iata;
+          if (iata && !this.filter.iatas.includes(iata)) break;
+        }
         if (msg.event === "packetObservation") {
           for (const handler of this.packetHandlers) {
             handler(msg.data);

@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { App } from "../src/App";
 
 vi.mock("../src/api/ws-manager", () => ({ WsManager: class {
-  connect() {} disconnect() {} pause() {} resume() { return false; } updateSubscription() {}
+  connect() {} disconnect() {} pause() {} resume() { return false; } updateSubscription() {} onNodeUpdate() { return () => {}; } onLagged() { return () => {}; }
 } }));
 vi.mock("../src/api/client", () => ({
   getRegions: async () => [], getRegion: async () => ({ iatas: [] }), getBrokerSources: async () => [], getScopes: async () => [],

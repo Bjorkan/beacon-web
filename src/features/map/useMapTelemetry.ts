@@ -7,9 +7,10 @@ const EMPTY = new Map<string, NodeLatestReading>();
 
 // Latest polled reading per node for the selected region, refetched every 5 minutes while on.
 export function useMapTelemetry(selectedIatas: string[] | undefined, regionKey: string, enabled: boolean): Map<string, NodeLatestReading> {
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes selectedIatas, including empty and pending selections.
   const { data } = useQuery({
     queryKey: ["map-telemetry", regionKey],
-    queryFn: () => getLatestNodeTelemetry(selectedIatas),
+    queryFn: ({ signal }) => getLatestNodeTelemetry(selectedIatas, signal),
     enabled,
     refetchInterval: 300_000,
   });

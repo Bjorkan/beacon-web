@@ -118,9 +118,12 @@ describe("useSession", () => {
     renderHook(() => useSession(), { wrapper });
     await waitFor(() => expect(client.getQueryState(["me"])?.fetchStatus).toBe("fetching"));
     act(() => setSessionUser(client, user));
+    const privateData = { sessions: [{ id: "new" }] };
+    client.setQueryData(["me", "sessions"], privateData);
     release();
     await new Promise((r) => setTimeout(r, 20));
     expect(client.getQueryData(["me"])).toEqual(user);
+    expect(client.getQueryData(["me", "sessions"])).toEqual(privateData);
   });
 
   it("drops every private query when the session changes, but not public ones", async () => {

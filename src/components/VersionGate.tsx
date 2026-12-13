@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getServerInfo } from "../api/client";
+import { serverInfoQuery } from "../api/queries";
 import { isBelowVersion } from "../lib/version";
 import { BeaconLogo } from "./BeaconLogo";
 
@@ -8,10 +8,8 @@ import { BeaconLogo } from "./BeaconLogo";
 export function VersionGate({ currentVersion = __APP_VERSION__ }: { currentVersion?: string }) {
   const { t } = useTranslation();
   const { data } = useQuery({
-    queryKey: ["server-info"],
-    queryFn: getServerInfo,
+    ...serverInfoQuery(),
     retry: false,
-    staleTime: 60_000, // also throttles the refetch on focus
     refetchOnWindowFocus: true,
   });
 

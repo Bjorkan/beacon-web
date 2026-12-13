@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { AccountViews } from "../../../src/features/account/AccountViews";
 import { auth, me } from "../../../src/api/auth";
 import { navigateTo } from "../../../src/features/account/navigate";
@@ -323,6 +323,20 @@ describe("app sign-in bridge", () => {
     expect(url.searchParams.get("state")).toBe("st");
     expect(window.location.href).not.toContain("CODE");
     expect(search().toString()).not.toContain("CODE");
+  });
+
+  it("does not navigate on a delayed app code after leaving the view", async () => {
+    mocks.signedIn = user;
+    let release!: (value: { code: string; redirectUri: string }) => void;
+    vi.mocked(auth.appCode).mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+    const view = renderAt(bridge, <AccountViews />);
+    await screen.findByRole("button", { name: "Continue" });
+    click("Continue");
+    await waitFor(() => expect(auth.appCode).toHaveBeenCalledOnce());
+    view.unmount();
+    await act(async () => { release({ code: "late-code", redirectUri: "meshcorebeacon://auth" }); });
+    expect(navigateTo).not.toHaveBeenCalled();
+    expect(JSON.stringify(view.client.getMutationCache().getAll().map(m => m.state))).not.toContain("late-code");
   });
 
   it("refuses a redirectUri that is not the app scheme", async () => {

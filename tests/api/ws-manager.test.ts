@@ -95,11 +95,60 @@ describe("WsManager", () => {
       v: 1,
       type: "event",
       event: "packetObservation",
-      data: { packetHash: "abc123", packet: {}, observation: {} },
+      data: { packetHash: "abc123", packet: { payloadType: 4, routeType: 1, observationCount: 1 }, observation: { observerId: "o1", iata: "YOW", heardAt: 123 } },
     });
 
     expect(handler).toHaveBeenCalledOnce();
     expect(handler.mock.calls[0]![0].packetHash).toBe("abc123");
+  });
+
+  it("ignores malformed JSON frames and invalid event envelopes without breaking the feed", () => {
+    const mgr = new WsManager("ws://test/ws");
+    const packet = vi.fn();
+    const lag = vi.fn();
+    mgr.onPacketObservation(packet);
+    mgr.onLagged(lag);
+    mgr.connect({ iatas: ["YOW"] });
+    const ws = MockWebSocket.instances[0]!;
+    ws.simulateOpen();
+    ws.simulateMessage({ v: 1, type: "hello", serverTime: 123, connectionId: "abc" });
+    const baseline = mgr.getLastEventTimestamp();
+    vi.advanceTimersByTime(10);
+    ws.onmessage?.({ data: "{" });
+    for (const msg of [null, [], 42, { v: 1, type: "event", event: "packetObservation", data: null },
+      { v: 1, type: "event", event: "packetObservation", data: { packetHash: "bad" } },
+      { v: 1, type: "lagged", droppedCount: "47", since: 0 }, { v: 2, type: "hello" }]) {
+      expect(() => ws.simulateMessage(msg)).not.toThrow();
+    }
+    expect(packet).not.toHaveBeenCalled();
+    expect(lag).not.toHaveBeenCalled();
+    expect(mgr.getLastEventTimestamp()).toBe(baseline);
+    ws.simulateMessage({ v: 1, type: "event", event: "packetObservation", data: { packetHash: "good", packet: { payloadType: 4, routeType: 1, observationCount: 1 }, observation: { observerId: "o1", iata: "YOW", heardAt: 123 } } });
+    expect(packet).toHaveBeenCalledOnce();
+  });
+
+  it("drops queued events from the departed IATA and events for an empty selection", () => {
+    const mgr = new WsManager("ws://test/ws");
+    const node = vi.fn();
+    const observer = vi.fn();
+    mgr.onNodeUpdate(node);
+    mgr.onObserverStatus(observer);
+    mgr.connect({ iatas: ["YOW"] });
+    const ws = MockWebSocket.instances[0]!;
+    ws.simulateOpen();
+    ws.simulateMessage({ v: 1, type: "hello", serverTime: 123, connectionId: "abc" });
+    const event = { v: 1, type: "event", event: "nodeUpdate", data: { nodeId: "n1", publicKey: "aa", nodeType: 2, nodeTypeName: "Repeater", iatas: [], iata: "YOW" } };
+    const status = { v: 1, type: "event", event: "observerStatus", data: { observerId: "o1", online: true, iata: "YOW" } };
+    mgr.updateSubscription({ iatas: ["YUL"] });
+    ws.simulateMessage(event);
+    ws.simulateMessage(status);
+    expect(node).not.toHaveBeenCalled();
+    expect(observer).not.toHaveBeenCalled();
+    ws.simulateMessage({ ...event, data: { ...event.data, iata: "YUL" } });
+    expect(node).toHaveBeenCalledOnce();
+    mgr.updateSubscription({ iatas: [] });
+    ws.simulateMessage({ ...event, data: { ...event.data, iata: "YUL" } });
+    expect(node).toHaveBeenCalledOnce();
   });
 
   it("reconnects with jittered backoff on unexpected close", () => {

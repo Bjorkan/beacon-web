@@ -34,7 +34,7 @@ it("keeps a trailing space visible while typing and trims only the query sent to
     fireEvent.change(input, { target: { value: "Node " } });
     await act(async () => { vi.advanceTimersByTime(400); });
     expect(input).toHaveValue("Node ");
-    expect(getObserversPage).toHaveBeenCalledWith(["YOW"], { name: "Node", limit: 50 });
+    expect(getObserversPage).toHaveBeenCalledWith(["YOW"], { name: "Node", limit: 50 }, expect.any(AbortSignal));
   } finally {
     vi.useRealTimers();
   }

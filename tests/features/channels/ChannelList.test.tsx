@@ -207,6 +207,25 @@ describe("channel directory", () => {
 });
 
 describe("channel message overflow recovery", () => {
+  it("never flushes queued messages into a cached channel in the next region", async () => {
+    keyed(page([channel(1)]));
+    const view = show();
+    fireEvent.click(await screen.findByText("#Channel 1"));
+    const oldKey = ["channel-messages", 1, "YYZ", ""];
+    const newKey = ["channel-messages", 1, "YOW", ""];
+    const empty = { pages: [{ items: [], nextCursor: null, hasMore: false }], pageParams: [undefined] };
+    const pending = deferred<InfiniteData<CursorPage<ChannelMessage>>>();
+    void view.client.fetchQuery({ queryKey: oldKey, queryFn: () => pending.promise });
+    await waitFor(() => expect(view.client.isFetching({ queryKey: oldKey, exact: true })).toBe(1));
+    view.client.setQueryData(newKey, empty);
+    act(() => onMessage({ id: 1, packetHash: "old-region", channelHash: "01", senderName: "s", content: "old", sentAt: 20000 }));
+    region = { iatas: ["YOW"], regionKey: "YOW" };
+    keyed(page([channel(1)]));
+    view.rerender(view.app());
+    await waitFor(() => expect(screen.getByTestId("selected-channel")).toHaveTextContent("none"));
+    await act(async () => pending.resolve(empty));
+    expect(view.client.getQueryData(newKey)).toEqual(empty);
+  });
   it("recovers a rate-limit-stuck overflow once the rate limit clears", async () => {
     keyed(page([channel(1)]));
     const { client } = show();

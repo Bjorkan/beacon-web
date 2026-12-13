@@ -7,14 +7,15 @@ import { errorCode } from "./errors";
 import { useView } from "./useView";
 
 // Local state is dropped only once the server ended the session (or says there is none); any other failure keeps the account and says so.
-function useSignOut() {
+function useSignOut(afterEnd: () => void) {
   const queryClient = useQueryClient();
   const { view, close } = useView();
   const done = () => {
     clearSession(queryClient);
     if (view === "profile") close();
+    afterEnd();
   };
-  const { mutate, isError, reset } = useSessionMutation({
+  const { mutate, isError, isPending, reset } = useSessionMutation({
     mutationFn: () => auth.logout(),
     onSuccess: done,
     onError: (err) => {
@@ -23,10 +24,12 @@ function useSignOut() {
   });
   // afterEnd runs once signed out; the menu stays open until then so its error can show.
   return {
-    signOut: (afterEnd?: () => void) => {
+    signOut: () => {
+      if (isPending) return;
       reset();
-      mutate(undefined, { onSuccess: afterEnd, onError: (err) => { if (errorCode(err) === "not_signed_in") afterEnd?.(); } });
+      mutate();
     },
+    pending: isPending,
     failed: isError,
   };
 }
@@ -43,7 +46,7 @@ export function AccountMenuItems({ onPick }: { onPick: () => void }) {
   const { t } = useTranslation();
   const { user, loading, enabled } = useSession();
   const { open } = useView();
-  const { signOut, failed } = useSignOut();
+  const { signOut, pending, failed } = useSignOut(onPick);
   if (!enabled || loading) return null;
 
   return (
@@ -52,7 +55,7 @@ export function AccountMenuItems({ onPick }: { onPick: () => void }) {
         <>
           <div className="truncate px-3 pt-2 pb-1 font-mono text-[10px] uppercase tracking-wide text-text-dim">{user.displayName}</div>
           <button type="button" className={ITEM} onClick={() => { onPick(); open("profile"); }}>{t("account.entry.profile")}</button>
-          <button type="button" className={ITEM} onClick={() => signOut(onPick)}>{t("account.entry.signOut")}</button>
+          <button type="button" className={ITEM} disabled={pending} onClick={signOut}>{t("account.entry.signOut")}</button>
         </>
       ) : (
         <button type="button" className={ITEM} onClick={() => { onPick(); open("signin"); }}>{t("account.entry.signIn")}</button>

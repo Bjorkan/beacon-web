@@ -19,10 +19,10 @@ const setup = (keep?: string | string[]) => {
 it("lists only the selected region's scopes, and every scope for All", async () => {
   const { result, rerender, client } = setup();
   await waitFor(() => expect(result.current).toEqual(["#yow"]));
-  expect(getScopes).toHaveBeenCalledWith(["YOW"]);
+  expect(getScopes).toHaveBeenCalledWith(["YOW"], expect.any(AbortSignal));
   region.iatas = undefined; region.regionKey = "*"; rerender();
   await waitFor(() => expect(result.current).toEqual(["#can", "#yow", "#yyz"]));
-  expect(getScopes).toHaveBeenLastCalledWith(undefined);
+  expect(getScopes).toHaveBeenLastCalledWith(undefined, expect.any(AbortSignal));
   expect(client.getQueryCache().findAll({ queryKey: ["scopes"] })).toHaveLength(2);
 });
 

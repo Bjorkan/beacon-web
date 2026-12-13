@@ -27,7 +27,7 @@ describe("ObserverAdverts", () => {
     expect(screen.getByText("Adverts heard")).toBeInTheDocument();
     expect(await screen.findByText("Node Alpha")).toBeInTheDocument();
     expect(screen.getByText("Node Beta")).toBeInTheDocument();
-    expect(mockGetObserverAdverts).toHaveBeenCalledWith("obs-1", { limit: 50 });
+    expect(mockGetObserverAdverts).toHaveBeenCalledWith("obs-1", { limit: 50 }, expect.any(AbortSignal));
   });
 
   it("dashes a missing signal and keeps a real zero", async () => {

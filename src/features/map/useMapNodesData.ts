@@ -9,6 +9,7 @@ const nodeId = (n: NodeSummary) => n.id;
 // instead of waiting for one big response. Thin wrapper over the shared useInfinitePages (which owns
 // the auto-chain, dedup, and error handling). Loads once per region; WS updates keep nodes live.
 export function useMapNodesData(selectedIatas: string[] | undefined, regionKey: string, opts?: { enabled?: boolean }) {
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- regionKey encodes selectedIatas and matches the live map cache key.
   const { items, loadedCount, isPaging, isError } = useInfinitePages<NodeSummary>({
     queryKey: ["map-nodes", regionKey],
     // Always request neighborIds (just UUIDs) so the neighbor-lines toggle is a pure client-side

@@ -35,7 +35,7 @@ it("aligns activity and retained overlap to the primary observer's effective win
   view();
   expect(await screen.findByText("23")).toBeInTheDocument();
   expect(screen.getByText("19")).toBeInTheDocument();
-  expect(getObserverActivity).toHaveBeenCalledWith(B, "168h", "1h", until);
+  expect(getObserverActivity).toHaveBeenCalledWith(B, "168h", "1h", until, expect.any(AbortSignal));
   expect(getObserverComparison).toHaveBeenCalledWith(undefined, { observerA: A, observerB: B, since: activity.windowStart, until }, expect.any(AbortSignal));
   expect(screen.getByText("Heard by both")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Only packets the server still keeps/ })).toBeInTheDocument();

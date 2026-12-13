@@ -15,6 +15,7 @@ const restMsg: ChannelMessage = {
   senderName: "alice",
   content: "from rest",
   sentAt: 1000,
+  observationCount: 3,
 };
 
 const liveMsgA = {
@@ -23,6 +24,7 @@ const liveMsgA = {
   senderName: "bob",
   content: "live one",
   sentAt: 2000,
+  observationCount: 1,
 } as ChannelMessage;
 
 const liveMsgB = {
@@ -70,7 +72,7 @@ describe("MessagePanel row keys", () => {
 
     render(
       <QueryClientProvider client={qc}>
-        <MessagePanel channel={channel} heardCounts={{}} regionKey="*" />
+        <MessagePanel channel={channel} regionKey="*" />
       </QueryClientProvider>,
     );
 
@@ -91,7 +93,7 @@ describe("MessagePanel multi-line messages", () => {
 
     render(
       <QueryClientProvider client={qc}>
-        <MessagePanel channel={channel} heardCounts={{}} regionKey="*" />
+        <MessagePanel channel={channel} regionKey="*" />
       </QueryClientProvider>,
     );
 
@@ -107,7 +109,7 @@ describe("MessagePanel multi-line messages", () => {
 describe("MessagePanel heard badge", () => {
   const mount = () => render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MessagePanel channel={channel} heardCounts={{ "ph-rest": 3, "ph-live-a": 1 }} regionKey="*" />
+      <MessagePanel channel={channel} regionKey="*" />
     </QueryClientProvider>,
   );
 
@@ -132,7 +134,7 @@ describe("MessagePanel live follow", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <MessagePanel channel={channel} heardCounts={{}} regionKey="*" />
+        <MessagePanel channel={channel} regionKey="*" />
       </QueryClientProvider>,
     );
     await screen.findByText("live two");
@@ -158,7 +160,7 @@ describe("MessagePanel load failure", () => {
     vi.mocked(getChannelMessagesPage).mockRejectedValueOnce(Object.assign(new Error("unavailable"), { status: 503 }));
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MessagePanel channel={channel} heardCounts={{}} regionKey="*" scope="#ops" />
+        <MessagePanel channel={channel} regionKey="*" scope="#ops" />
       </QueryClientProvider>,
     );
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load messages.");
@@ -175,7 +177,7 @@ it("does not pin an older future-dated message after newer arrivals", async () =
     { ...restMsg, id: 1, packetHash: "future", content: "Old receipt with wrong clock", sentAt: 9999999999999 },
   ], hasMore: false, nextCursor: null });
   const qc = new QueryClient({defaultOptions:{queries:{retry:false}}});
-  render(<QueryClientProvider client={qc}><MessagePanel channel={channel} heardCounts={{}} regionKey="*" /></QueryClientProvider>);
+  render(<QueryClientProvider client={qc}><MessagePanel channel={channel} regionKey="*" /></QueryClientProvider>);
   const older = await screen.findByText("Old receipt with wrong clock");
   const newer = screen.getByText("New receipt");
   expect(older.compareDocumentPosition(newer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -189,7 +191,7 @@ it("keeps a live message below the loaded history, with or without an id", async
   const scrollTo = Element.prototype.scrollTo;
   Element.prototype.scrollTo = vi.fn();
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={qc}><MessagePanel channel={channel} heardCounts={{}} regionKey="*" /></QueryClientProvider>);
+  render(<QueryClientProvider client={qc}><MessagePanel channel={channel} regionKey="*" /></QueryClientProvider>);
   await screen.findByText("Third");
   // ChannelList appends a live arrival to the end of the newest page.
   const arrive = (message: ChannelMessage) => act(() => {

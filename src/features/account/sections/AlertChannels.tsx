@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { alerts } from "../../../api/auth";
 import { Switch } from "../../../components/form/Switch";
 import { ALERTS_KEY } from "../../../hooks/useAlerts";
+import { sessionSnapshot } from "../../../hooks/useSession";
 import { useSessionMutation } from "../../../hooks/useSessionMutation";
 import { alertErrorText } from "../errors";
 import type { AlertChannels as Channels, AlertsResponse } from "../types";
@@ -37,7 +38,9 @@ export function AlertChannels({ channels, email, rulesOn }: { channels: Channels
     mutationFn: ({ key, on }: { key: Key; on: boolean }) => alerts.putChannels(key === "email" ? { email: on } : { push: on }),
     // Drop an overview fetch that started before the save so it cannot undo it, then refetch.
     onSuccess: async (next) => {
+      const stillCurrent = sessionSnapshot(queryClient);
       await queryClient.cancelQueries({ queryKey: ALERTS_KEY });
+      if (!stillCurrent()) return;
       queryClient.setQueryData<AlertsResponse>(ALERTS_KEY, (d) => (d ? { ...d, channels: next } : d));
       void queryClient.invalidateQueries({ queryKey: ALERTS_KEY });
     },

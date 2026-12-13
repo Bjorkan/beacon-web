@@ -21,7 +21,7 @@ describe("useLiveObserver", () => {
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={qc}>{children}</QueryClientProvider>
     );
-    renderHook(() => useLiveObserver(manager, "obs-1", "24h"), { wrapper });
+    renderHook(() => useLiveObserver(manager, "obs-1"), { wrapper });
 
     handlers.forEach((h) => h({ observerId: "obs-1" } as WsObserverStatus["data"]));
 

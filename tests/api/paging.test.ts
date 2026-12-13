@@ -22,6 +22,19 @@ describe("nextPageParam", () => {
   it("returns undefined when hasMore is true but no cursor is present", () => {
     expect(nextPageParam(page({}))).toBeUndefined();
   });
+  it("stops a repeated timestamp or structured continuation", () => {
+    const repeated = page({ nextCursor: 5 });
+    expect(nextPageParam(repeated, [], { cursor: 9 }, [undefined, { cursor: 5 }, { cursor: 9 }])).toBeUndefined();
+    const route = { items: [], nextCursor: { lastSeen: 9, id: 3 }, hasMore: true };
+    expect(nextPageParam(route, [], undefined, [{ cursor: { id: 3, lastSeen: 9 } }])).toBeUndefined();
+  });
+
+  it("allows a new opaque cursor at the same timestamp, but not a repeated opaque cursor", () => {
+    const last = page({ nextCursor: 5, nextPageCursor: "new" });
+    expect(nextPageParam(last, [], undefined, [{ cursor: 5, pageCursor: "old" }])).toEqual({ cursor: 5, pageCursor: "new" });
+    expect(nextPageParam(last, [], undefined, [{ cursor: 6, pageCursor: "new" }])).toBeUndefined();
+  });
+
   it("keeps a structured cursor as is", () => {
     const routeCursor = { lastSeen: 9, id: 3 };
     expect(nextPageParam({ items: [], nextCursor: routeCursor, hasMore: true })).toStrictEqual({ cursor: routeCursor });

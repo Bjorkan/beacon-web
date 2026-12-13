@@ -70,7 +70,7 @@ export const me = {
   // A password in local mode; portal accounts have none and confirm with the typed username.
   deleteAccount: (proof: string | { confirmUsername: string }) =>
     authRequest<void>("DELETE", "/me", typeof proof === "string" ? { currentPassword: proof } : proof),
-  sessions: () => authRequest<{ sessions: Session[] }>("GET", "/me/sessions"),
+  sessions: (signal?: AbortSignal) => authRequest<{ sessions: Session[] }>("GET", "/me/sessions", undefined, signal),
   endSession: (id: string) => authRequest<void>("DELETE", `/me/sessions/${encodeURIComponent(id)}`),
   endOtherSessions: () => authRequest<void>("DELETE", "/me/sessions"),
   atlas: (signal?: AbortSignal) => authRequest<ServerAtlas>("GET", "/me/atlas", undefined, signal),

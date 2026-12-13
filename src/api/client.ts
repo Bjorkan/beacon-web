@@ -1,5 +1,5 @@
 import { API_BASE, DEFAULT_PAGE_SIZE } from "../lib/constants";
-import { noteRateLimited, noteRequestOk, parseRetryAfter } from "./rate-limit";
+import { noteRateLimited, noteRequestOk, parseRetryAfter, rateLimitGeneration } from "./rate-limit";
 import type { CursorPage, PacketSummary, PacketDetail, IataCode, RegionSummary, Region, BrokerSource, BrokerStatus, RouteEvidence, KnownRoute, CrossIATARoute, TraceTagSummary, TraceType, TraceDetail } from "../types/api";
 import type { ChannelPage, ChannelMessage } from "../features/channels/types";
 import type { ObserverSummary, Observer, AdvertObservation, ObserverDirectoryPage, ObserverDirectorySort } from "../features/observers/types";
@@ -44,17 +44,21 @@ class ApiError extends Error {
   }
 }
 
-// Builds the error for a non-ok response; a 429 also flips the app-wide rate-limited flag.
+// Build the typed error independently of the transport's rate-limit bookkeeping.
 async function errorFrom(res: Response): Promise<ApiError> {
   const body = await res.json().catch(() => ({ error: { code: "unknown", message: res.statusText } }));
   const retryAfterMs = parseRetryAfter(res.headers.get("Retry-After"));
-  if (res.status === 429) noteRateLimited(retryAfterMs);
-  return new ApiError(res.status, body.error?.code ?? "unknown", body.error?.message ?? res.statusText, retryAfterMs);
+  return new ApiError(res.status, body?.error?.code ?? "unknown", body?.error?.message ?? res.statusText, retryAfterMs);
 }
 
 // No referrer or mode options: the analyzer's scrape block lets /api calls through on their Referer or Origin.
-function apiFetch(url: URL, signal?: AbortSignal): Promise<Response> {
-  return signal ? fetch(url.toString(), { signal }) : fetch(url.toString());
+async function apiFetch(url: URL, signal?: AbortSignal): Promise<Response> {
+  const generation = rateLimitGeneration();
+  const res = await (signal ? fetch(url.toString(), { signal }) : fetch(url.toString()));
+  // Record headers before parsing an error body, which can settle out of order or fail.
+  if (res.status === 429) noteRateLimited(parseRetryAfter(res.headers.get("Retry-After")));
+  else if (res.ok) noteRequestOk(generation);
+  return res;
 }
 
 async function request<T>(path: string, params?: Record<string, string | number | undefined>, signal?: AbortSignal): Promise<T> {
@@ -70,7 +74,6 @@ async function request<T>(path: string, params?: Record<string, string | number 
   const res = await apiFetch(url, signal);
 
   if (!res.ok) throw await errorFrom(res);
-  noteRequestOk();
 
   return res.json();
 }
@@ -104,6 +107,7 @@ function statsRegionParams(r: StatsRegion): { iatas?: string; region?: string } 
 export function getPackets(
   iatas: string[] | undefined,
   params?: { cursor?: number; pageCursor?: string; limit?: number; payloadTypes?: number[]; routeTypes?: number[]; scopes?: string[]; hashPrefix?: string },
+  signal?: AbortSignal,
 ): Promise<CursorPage<PacketSummary>> {
   if (noIatas(iatas)) return Promise.resolve(emptyPage());
   return request("/packets", {
@@ -115,7 +119,7 @@ export function getPackets(
     routeTypes: params?.routeTypes?.length ? params.routeTypes.join(",") : undefined,
     scopes: params?.scopes?.length ? params.scopes.join(",") : undefined,
     hashPrefix: params?.hashPrefix,
-  });
+  }, signal);
 }
 
 export function getPacketDetail(packetHash: string, signal?: AbortSignal): Promise<PacketDetail> {
@@ -147,23 +151,22 @@ export async function getIataBorder(iata: string, signal?: AbortSignal): Promise
   const url = new URL(`${API_BASE}/iatas/${iata}/border`, window.location.origin);
   const res = await apiFetch(url, signal);
   if (!res.ok) throw await errorFrom(res);
-  noteRequestOk();
   if (res.status === 204) return null;
   const body = await res.json();
   return (body ?? null) as IataBorder | null;
 }
 
 // newer servers list each region's member IATAs and map hints too (the detail's fields)
-export function getRegions(): Promise<(RegionSummary & Partial<Region>)[]> {
-  return request("/regions");
+export function getRegions(signal?: AbortSignal): Promise<(RegionSummary & Partial<Region>)[]> {
+  return request("/regions", undefined, signal);
 }
 
-export function getRegion(regionId: number): Promise<Region> {
-  return request(`/regions/${regionId}`);
+export function getRegion(regionId: number, signal?: AbortSignal): Promise<Region> {
+  return request(`/regions/${regionId}`, undefined, signal);
 }
 
 // Preserve the server cursor rather than deriving it from the displayed channel order.
-export function getChannels(params?: { iatas?: string[]; limit?: number; cursor?: number | string; keyKnown?: boolean }): Promise<ChannelPage> {
+export function getChannels(params?: { iatas?: string[]; limit?: number; cursor?: number | string; keyKnown?: boolean }, signal?: AbortSignal): Promise<ChannelPage> {
   if (noIatas(params?.iatas)) return Promise.resolve(emptyPage());
   const iatas = params?.iatas ?? [];
   return request("/channels", {
@@ -173,7 +176,7 @@ export function getChannels(params?: { iatas?: string[]; limit?: number; cursor?
     cursor: typeof params?.cursor === "number" ? params.cursor : undefined,
     pageCursor: typeof params?.cursor === "string" ? params.cursor : undefined,
     keyKnown: params?.keyKnown === undefined ? undefined : String(params.keyKnown),
-  });
+  }, signal);
 }
 
 // Channel messages come back as { items } ordered id DESC, so the last row is the page's oldest
@@ -182,6 +185,7 @@ export function getChannels(params?: { iatas?: string[]; limit?: number; cursor?
 export async function getChannelMessagesPage(
   channelId: number,
   params?: { iatas?: string[]; cursor?: number; limit?: number; scope?: string },
+  signal?: AbortSignal,
 ): Promise<CursorPage<ChannelMessage>> {
   if (noIatas(params?.iatas)) return emptyPage();
   const limit = params?.limit ?? DEFAULT_PAGE_SIZE;
@@ -190,7 +194,7 @@ export async function getChannelMessagesPage(
     cursor: params?.cursor,
     limit,
     scope: params?.scope || undefined,
-  });
+  }, signal);
   if (typeof page.hasMore === "boolean") return { items: page.items, nextCursor: page.nextCursor ?? null, hasMore: page.hasMore };
   return toCursorPage(page.items, limit, (m) => m.id);
 }
@@ -211,9 +215,9 @@ export async function getBrokerSources(): Promise<BrokerSource[]> {
 
 // Transport scope names (e.g. "#bc", "#west") for the scope filter dropdowns. With IATAs the server
 // returns only that region's scopes (manual config + its MeshMapper catalogue); bare, every stored name.
-export function getScopes(iatas?: string[]): Promise<string[]> {
+export function getScopes(iatas?: string[], signal?: AbortSignal): Promise<string[]> {
   if (noIatas(iatas)) return Promise.resolve([]);
-  return request("/scopes", { iatas: iatasParam(iatas) });
+  return request("/scopes", { iatas: iatasParam(iatas) }, signal);
 }
 
 // Wrap a bare-array endpoint into a CursorPage so it can drive the cursor-paginated hooks. A page that
@@ -276,6 +280,7 @@ export function searchCrossIATARoutes(
 export function getTraces(
   iatas: string[] | undefined,
   params?: { scope?: string; type?: TraceType; since?: number; until?: number; cursor?: number; limit?: number },
+  signal?: AbortSignal,
 ): Promise<TraceTagSummary[]> {
   if (noIatas(iatas)) return Promise.resolve([]);
   return request("/traces", {
@@ -286,11 +291,11 @@ export function getTraces(
     until: params?.until,
     cursor: params?.cursor,
     limit: params?.limit,
-  });
+  }, signal);
 }
 
-export function getTraceDetail(tag: string): Promise<TraceDetail> {
-  return request(`/traces/${tag}`);
+export function getTraceDetail(tag: string, signal?: AbortSignal): Promise<TraceDetail> {
+  return request(`/traces/${tag}`, undefined, signal);
 }
 
 export async function getObserver(observerId: string, signal?: AbortSignal): Promise<Observer> {
@@ -307,11 +312,12 @@ export async function getObserver(observerId: string, signal?: AbortSignal): Pro
 export function getObserverAdverts(
   observerId: string,
   params?: { cursor?: number; limit?: number },
+  signal?: AbortSignal,
 ): Promise<CursorPage<AdvertObservation>> {
   return request(`/observers/${observerId}/adverts`, {
     cursor: params?.cursor,
     limit: params?.limit ?? DEFAULT_PAGE_SIZE,
-  });
+  }, signal);
 }
 
 // Paginated /nodes: returns the full cursor page so the caller can chain pages (cursor = the last
@@ -391,6 +397,7 @@ export async function getObserverDirectoryPage(params: ObserverDirectoryRequest,
 export function getObserversPage(
   iatas: string[] | undefined,
   params?: { cursor?: number; pageCursor?: string; limit?: number; type?: string; broker?: string; status?: string; name?: string },
+  signal?: AbortSignal,
 ): Promise<CursorPage<ObserverSummary>> {
   if (noIatas(iatas)) return Promise.resolve(emptyPage());
   return request("/observers", {
@@ -402,16 +409,16 @@ export function getObserversPage(
     broker: params?.broker,
     status: params?.status,
     name: params?.name,
-  });
+  }, signal);
 }
 
 export function getNode(nodeId: string, signal?: AbortSignal): Promise<Node> {
   return request(`/nodes/${nodeId}`, undefined, signal);
 }
 
-export function getLatestNodeTelemetry(iatas: string[] | undefined): Promise<{ generatedAt: number; items: NodeLatestReading[] }> {
+export function getLatestNodeTelemetry(iatas: string[] | undefined, signal?: AbortSignal): Promise<{ generatedAt: number; items: NodeLatestReading[] }> {
   if (noIatas(iatas)) return Promise.resolve({ generatedAt: Date.now(), items: [] });
-  return request("/nodes/telemetry/latest", { iatas: iatasParam(iatas) });
+  return request("/nodes/telemetry/latest", { iatas: iatasParam(iatas) }, signal);
 }
 
 export function getNodeObservations(

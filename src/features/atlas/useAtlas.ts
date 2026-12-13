@@ -35,6 +35,8 @@ export function useAtlasNode(pin: NodePin | null, range: AtlasRange, active: boo
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
   };
+  // The pin's stored ID is only a lookup hint: loadAtlasNode verifies the public key and recovers a stale ID.
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- Cache identity is the radio public key, not editable pin metadata.
   const query = useQuery({
     ...base,
     queryKey: ["atlas-node", pin?.publicKey ?? null],

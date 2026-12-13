@@ -16,7 +16,7 @@ import { BottomNav } from "./BottomNav";
 import { LanguageOptions } from "./LanguagePicker";
 import { useIsMobile } from "../hooks/useMediaQuery";
 import { BeaconWordmark } from "./BeaconWordmark";
-import { getIatas } from "../api/client";
+import { iatasQuery } from "../api/queries";
 import { ENABLED_TABS, ENABLED_THEME_IDS, selectableThemes, APP_NAME, GITHUB_URL, KOFI_URL, BANNER } from "../lib/constants";
 import { InstanceBanner } from "./InstanceBanner";
 import { AccountMenuItems } from "../features/account/AccountMenu";
@@ -199,11 +199,7 @@ function RegionSelectorPanel({ sheet = false }: { sheet?: boolean }) {
     };
   }, [sheet]);
 
-  const { data: iatas, isError: iatasError } = useQuery({
-    queryKey: ["iatas"],
-    queryFn: getIatas,
-    staleTime: 60_000,
-  });
+  const { data: iatas, isError: iatasError } = useQuery(iatasQuery());
 
   const toggleRegion = (slug: string) => {
     const has = selection.regions.includes(slug);

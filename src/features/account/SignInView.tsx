@@ -55,7 +55,8 @@ export function SignInView() {
     );
   }
   if (bridge && user && challenge && state) {
-    return <AppBridge user={user} codeChallenge={challenge} state={state} />;
+    // A different request must not reuse an in-flight code or the previous success state.
+    return <AppBridge key={JSON.stringify([user.id, challenge, state])} user={user} codeChallenge={challenge} state={state} />;
   }
 
   if (features.accounts === "portal") return <PortalSignIn />;
