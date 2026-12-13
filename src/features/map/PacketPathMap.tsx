@@ -1,6 +1,6 @@
 // src/features/map/PacketPathMap.tsx
 import { useEffect, useRef, useState } from "react";
-import { Map as MapLibreMap, NavigationControl, AttributionControl, Popup, LngLatBounds } from "maplibre-gl";
+import { Map as MapLibreMap, Popup, LngLatBounds } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./maplibre-worker";
 import type {
@@ -13,7 +13,8 @@ import type { Point } from "geojson";
 import type { PacketPath } from "./packet-path";
 import { packetPathsToFeatures } from "./packet-path";
 import { resolveMapStyle, DEFAULT_CENTER, DEFAULT_ZOOM, IATA_ZOOM } from "./types";
-import { localizeMapControls, mapLocale } from "./map-locale";
+import { mapLocale } from "./map-locale";
+import { installMapControls } from "./map-controls";
 import { splitEmoji } from "../../lib/emoji";
 
 // Private ids — this map instance is dedicated to the popup, so they can't collide with the main map.
@@ -50,14 +51,7 @@ export function PacketPathMap({ paths, selectedKey, styleId }: {
       locale: mapLocale(),
     });
     mapRef.current = map;
-    map.addControl(new NavigationControl({ showCompass: false }), "top-right");
-    map.addControl(new AttributionControl({ compact: true }));
-    const stopLocalizing = localizeMapControls(map.getContainer());
-    // start the attribution as a bare (i) instead of the wide expanded bar it pops open on load —
-    // on mobile that bar overlaps the observer list beneath the map (same trick as useMapLibre)
-    const attrib = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
-    attrib?.classList.add("maplibregl-compact");
-    attrib?.classList.remove("maplibregl-compact-show");
+    const controls = installMapControls(map, { showCompass: false });
     // click a path node → popup with its name and raw-decimal coords; pointer cursor on hover
     map.on("mouseenter", NODE_LAYER, () => { map.getCanvas().style.cursor = "pointer"; });
     map.on("mouseleave", NODE_LAYER, () => { map.getCanvas().style.cursor = ""; });
@@ -86,7 +80,7 @@ export function PacketPathMap({ paths, selectedKey, styleId }: {
     const onLoad = () => setReady(true);
     map.on("load", onLoad);
     return () => {
-      stopLocalizing();
+      controls.dispose();
       map.remove();
       mapRef.current = null;
       setReady(false);

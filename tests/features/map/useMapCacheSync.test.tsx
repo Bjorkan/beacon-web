@@ -15,7 +15,7 @@ const snapshot: InfiniteData<CursorPage<NodeSummary>> = { pages: [{ items: [node
 const event: Update = { nodeId: "n", publicKey: "pk", name: "N", nodeType: 1, nodeTypeName: "repeater", iata: "YOW", iatas: [], isObserver: false, lat: 46 };
 
 function setup() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   let send: (data: Update) => void = () => {};
   let lag: () => void = () => {};
   const manager = {
@@ -38,6 +38,16 @@ describe("map cache synchronization", () => {
     expect(client.getQueryData<typeof snapshot>(key)?.pages[0]?.items[0]?.lat).toBe(46);
     hook.unmount();
     client.clear();
+  });
+  it("refreshes topology even while live updates keep arriving", () => {
+    vi.useFakeTimers();
+    const { client, hook, send } = setup();
+    try {
+      client.setQueryData(key, snapshot);
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      for (let i = 0; i < 10; i++) act(() => { send({ ...event, lat: 46 + i / 100 }); vi.advanceTimersByTime(30_000); });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: false });
+    } finally { hook.unmount(); client.clear(); vi.useRealTimers(); }
   });
   it("coalesces repeated lag notices into one exact cache invalidation", () => {
     vi.useFakeTimers();

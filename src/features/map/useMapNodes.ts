@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type {
   Map as MapLibreMap, GeoJSONSource, ExpressionSpecification,
-  FilterSpecification, SymbolLayerSpecification, MapLayerMouseEvent,
+  MapLayerMouseEvent,
 } from "maplibre-gl";
-import { rasterizeNodeIcon, MAP_ICON_IDS, nodeObserverIconId, nodePollerIconId, SELECTION_RING_ICON_ID, nodeTypeColor } from "./node-icons";
+import { nodeObserverIconId, nodePollerIconId, SELECTION_RING_ICON_ID, nodeTypeColor } from "./node-icons";
 import type { NodeCollection as NodeFC } from "./useMapScene";
 import { idleDotTypes } from "./live-map";
 import { addMapLayer } from "./map-layers";
+import { useMapGeoJSONSource } from "./useMapGeoJSONSource";
+import { useMapMarkerImages } from "./useMapMarkerImages";
 import { attachSpiderfy } from "./spiderfy-adapter";
 import {
   NODES_SOURCE_ID, NODES_CLUSTER_LAYER_ID, NODES_POINT_LAYER_ID,
@@ -19,7 +21,7 @@ import {
 } from "./types";
 
 const EMPTY_FC: NodeFC = { type: "FeatureCollection", features: [] };
-const UNCLUSTERED = ["!", ["has", "point_count"]] as FilterSpecification;
+const UNCLUSTERED = ["!", ["has", "point_count"]] as ExpressionSpecification;
 const ALL_DOT_TYPES = idleDotTypes("");
 const NAME = ["coalesce", ["get", "name"], ""] as ExpressionSpecification;
 const AMBIENT_NAME = ["step", ["zoom"], "", NODE_LABEL_MIN_ZOOM, NAME] as ExpressionSpecification;
@@ -103,34 +105,21 @@ export function useMapNodes(
   dotTypes: string[] = ALL_DOT_TYPES,
   dimAmbient = false,
 ) {
-  const geojsonRef = useRef(geojson);
-  const focusRef = useRef(focus ?? EMPTY_FC);
   const onSelectNodeRef = useRef(onSelectNode);
   const selectedNodeIdRef = useRef(selectedNodeId);
-  const clusterRef = useRef(clustered);
   useEffect(() => {
-    geojsonRef.current = geojson;
-    focusRef.current = focus ?? EMPTY_FC;
     onSelectNodeRef.current = onSelectNode;
     selectedNodeIdRef.current = selectedNodeId;
-  }, [geojson, focus, onSelectNode, selectedNodeId]);
+  }, [onSelectNode, selectedNodeId]);
 
-  // Track device-pixel-ratio so icons re-rasterize at full resolution across a DPR change (e.g.
-  // dragging the window to another monitor). A matchMedia(dppx) query fires once then goes stale,
-  // so re-arm it on every change.
-  const [dpr, setDpr] = useState(() => (typeof window === "undefined" ? 1 : window.devicePixelRatio));
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    let mql = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-    const onChange = () => {
-      setDpr(window.devicePixelRatio);
-      mql.removeEventListener("change", onChange);
-      mql = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-      mql.addEventListener("change", onChange);
-    };
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, []);
+  // Register the image resolver before any symbol layer can ask for icons.
+  useMapMarkerImages(mapRef, nodeIconResolverRef, isReady, isDark, themeKey);
+  const sourceOptions = useMemo(() => ({
+    maxzoom: NODES_SOURCE_MAXZOOM, cluster: clustered,
+    clusterRadius: CLUSTER_RADIUS, clusterMaxZoom: CLUSTER_MAX_ZOOM,
+  }), [clustered]);
+  useMapGeoJSONSource(mapRef, isReady, NODES_SOURCE_ID, geojson, themeKey, sourceOptions);
+  useMapGeoJSONSource(mapRef, isReady, FOCUS_SOURCE_ID, focus ?? EMPTY_FC, themeKey);
 
 
   useEffect(() => {
@@ -139,19 +128,8 @@ export function useMapNodes(
     const textColor = isDark ? "#FAFAFA" : "#18181B";
     const halo = isDark ? "rgba(0,0,0,0.85)" : "rgba(255,255,255,0.92)";
     const source = map.getSource(NODES_SOURCE_ID) as GeoJSONSource | undefined;
-    if (!source) {
-      map.addSource(NODES_SOURCE_ID, {
-        type: "geojson", data: geojsonRef.current,
-        maxzoom: NODES_SOURCE_MAXZOOM, cluster: clustered,
-        clusterRadius: CLUSTER_RADIUS, clusterMaxZoom: CLUSTER_MAX_ZOOM,
-      });
-    } else if (clusterRef.current !== clustered) {
-      // Public MapLibre 6.9 API preserves source/layer identities.
+    if (source && source.getClusterOptions().cluster !== clustered) {
       void source.setClusterOptions({ cluster: clustered });
-    }
-    clusterRef.current = clustered;
-    if (!map.getSource(FOCUS_SOURCE_ID)) {
-      map.addSource(FOCUS_SOURCE_ID, { type: "geojson", data: focusRef.current });
     }
     addMapLayer(map, {
       id: NODES_CLUSTER_LAYER_ID, type: "symbol", source: NODES_SOURCE_ID,
@@ -176,41 +154,6 @@ export function useMapNodes(
     map.setPaintProperty(LIVE_DOTS_LAYER_ID, "circle-color", dotColor);
   }, [mapRef, isReady, isDark, clustered, themeKey]);
 
-  // A single missing-image resolver and eager registration use identical icon
-  // generation. Update existing images instead of removing images in use.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !isReady) return;
-    let cancelled = false;
-    const requests = new Map<string, Promise<void>>();
-    const provide = (id: string): Promise<void> => {
-      const existing = requests.get(id);
-      if (existing) return existing;
-      const task = rasterizeNodeIcon(id, isDark).then((icon) => {
-        if (cancelled || !icon || mapRef.current !== map) return;
-        // Image size may change with device pixel ratio. updateImage requires
-        // the same dimensions, so replacement is reserved for that case.
-        const current = map.getImage(id);
-        if (current && current.data.width === icon.data.width && current.data.height === icon.data.height && current.pixelRatio === icon.pixelRatio) {
-          map.updateImage(id, icon.data);
-        } else {
-          if (map.hasImage(id)) map.removeImage(id);
-          map.addImage(id, icon.data, { pixelRatio: icon.pixelRatio });
-        }
-      });
-      requests.set(id, task);
-      return task;
-    };
-    nodeIconResolverRef.current = provide;
-    void Promise.all(MAP_ICON_IDS.map(provide)).catch((error: unknown) => {
-      if (!cancelled) console.warn("Could not register map marker images", error);
-    });
-    return () => {
-      cancelled = true;
-      if (nodeIconResolverRef.current === provide) nodeIconResolverRef.current = null;
-    };
-  }, [mapRef, nodeIconResolverRef, isReady, isDark, themeKey, dpr]);
-
   // All display modes are expressed in one place. Invisible labels are
   // removed from symbol layout, not merely painted transparent.
   useEffect(() => {
@@ -234,17 +177,6 @@ export function useMapNodes(
     map.setFilter(LIVE_DOTS_LAYER_ID, ["all", UNCLUSTERED, ["in", ["get", "nodeTypeName"], ["literal", dotTypes]]]);
     map.setLayoutProperty(LIVE_DOTS_LAYER_ID, "visibility", live ? "visible" : "none");
   }, [mapRef, isReady, live, dimAmbient, clustered, themeKey, selectedNodeId, dotTypes]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !isReady) return;
-    void (map.getSource(NODES_SOURCE_ID) as GeoJSONSource | undefined)?.setData(geojson);
-  }, [mapRef, isReady, geojson, themeKey]);
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !isReady) return;
-    void (map.getSource(FOCUS_SOURCE_ID) as GeoJSONSource | undefined)?.setData(focus ?? EMPTY_FC);
-  }, [mapRef, isReady, focus, themeKey]);
 
   // Keep selection interaction independent of the clustering adapter.
   useEffect(() => {

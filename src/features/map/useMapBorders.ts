@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
+import { useMapGeoJSONSource } from "./useMapGeoJSONSource";
 import { addMapLayer } from "./map-layers";
-import type { Map as MapLibreMap, GeoJSONSource, FillLayerSpecification, LineLayerSpecification } from "maplibre-gl";
+import type { Map as MapLibreMap, FillLayerSpecification, LineLayerSpecification } from "maplibre-gl";
 import {
   IATA_BORDERS_SOURCE_ID,
   IATA_BORDERS_FILL_LAYER_ID,
@@ -22,10 +23,7 @@ export function useMapBorders(
   data: BorderFeatureCollection,
   themeKey: string,
 ) {
-  const dataRef = useRef(data);
-  useEffect(() => {
-    dataRef.current = data;
-  }, [data]);
+  useMapGeoJSONSource(mapRef, isReady, IATA_BORDERS_SOURCE_ID, data, themeKey);
 
   // build source + fill + line, and keep the colour in step with the palette
   useEffect(() => {
@@ -34,9 +32,6 @@ export function useMapBorders(
 
     const color = paletteVar("--palette-secondary", "#A78BFA");
 
-    if (!map.getSource(IATA_BORDERS_SOURCE_ID)) {
-      map.addSource(IATA_BORDERS_SOURCE_ID, { type: "geojson", data: dataRef.current });
-    }
     // fill first so the outline sits on top of it; both go beneath the node markers
     if (!map.getLayer(IATA_BORDERS_FILL_LAYER_ID)) {
       addMapLayer(map,
@@ -62,14 +57,6 @@ export function useMapBorders(
     map.setPaintProperty(IATA_BORDERS_FILL_LAYER_ID, "fill-color", color);
     map.setPaintProperty(IATA_BORDERS_LINE_LAYER_ID, "line-color", color);
   }, [mapRef, isReady, themeKey]);
-
-  // push new border data as the toggle / region changes
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !isReady) return;
-    const src = map.getSource(IATA_BORDERS_SOURCE_ID) as GeoJSONSource | undefined;
-    if (src) src.setData(data);
-  }, [mapRef, isReady, data, themeKey]);
 
   // remove layers (before the source) on unmount; useMapLibre's map.remove() runs first, hence the try
   useEffect(() => {

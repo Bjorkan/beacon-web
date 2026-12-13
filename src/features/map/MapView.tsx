@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useMapLibre } from "./useMapLibre";
 import { useMapNodes } from "./useMapNodes";
@@ -24,11 +24,9 @@ import { useDisplayUnits, useFeatures } from "../../hooks/useFeatures";
 import { useRegion, useRegionSelection } from "../../hooks/useRegion";
 import { serializeSelection } from "../../hooks/region-selection";
 import { useTheme } from "../../hooks/useTheme";
-import { useWsNodeUpdateHandler } from "../../hooks/useWsHandlers";
 import { getIatas } from "../../api/client";
 import { nodeNeighborsOptions } from "../nodes/node-queries";
 import type { WsManager } from "../../api/ws-manager";
-import type { WsNodeUpdate } from "../../types/ws";
 
 interface MapViewProps {
   wsManager: WsManager;
@@ -137,7 +135,6 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
   const { iatas: selectedIatas, regionKey, isResolved } = useRegion();
   const { selection } = useRegionSelection();
   const regionPending = isResolved === false;
-  const queryClient = useQueryClient();
   // marker/cluster icons are canvas-drawn from the active --palette-* vars, so useMapNodes has to
   // re-register them whenever the palette changes: on a theme switch, and once on load when the async
   // themes populate (from [] -> filled).
@@ -146,21 +143,7 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
   const { data: iatas } = useQuery({ queryKey: ["iatas"], queryFn: getIatas, staleTime: 60_000 });
 
   // nodes for the selected region (its own key, independent of the Nodes-table filters/page cap).
-  const { nodes, loadedCount, isPaging, isError: nodesError } = useMapNodesData(selectedIatas, regionKey, { enabled: !regionPending, wsManager });
-
-  // The map data hook synchronizes the paged cache; the panel keeps its shared detail query.
-  const handleNodeUpdate = useCallback(
-    (data: WsNodeUpdate["data"]) => {
-      if (regionPending || (selectedIatas && !selectedIatas.includes(data.iata)
-        && !data.iatas?.some((entry) => selectedIatas.includes(entry.iata)))) return;
-      // mirror NodeTable: refresh the shared detail panel when the open node changes live
-      if (selectedNodeId === data.nodeId) {
-        queryClient.invalidateQueries({ queryKey: ["node", data.nodeId] });
-      }
-    },
-    [queryClient, selectedNodeId, selectedIatas, regionPending],
-  );
-  useWsNodeUpdateHandler(wsManager, handleNodeUpdate);
+  const { nodes, loadedCount, isPaging, isError: nodesError } = useMapNodesData(selectedIatas, regionKey, { enabled: !regionPending, wsManager, selectedNodeId });
 
   // split memos: rebuild the FeatureCollection only when nodes change; a type-filter change just
   // re-filters the already-built collection instead of re-running the full transform over all nodes
@@ -223,7 +206,8 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
   }, [iatas, selectedIatas]);
   const borderData = useMapBordersData(borderIatas, borders);
 
-  const { containerRef, mapRef, isReady, error, nodeIconResolverRef } = useMapLibre(styleId, fitPoints, handleStyleError, initialCamera, serializeSelection(selection), terrain, distanceUnit);
+  const { containerRef, mapRef, isReady, error, nodeIconResolverRef, styleGeneration } = useMapLibre(styleId, fitPoints, handleStyleError, initialCamera, serializeSelection(selection), terrain, distanceUnit);
+  const renderKey = `${themeKey}:${styleGeneration}`;
   const isDark = resolveMapStyle(styleId).dark; // drives marker theming + maplibre control chrome
 
   // Snapshot the current view (live camera + settings) into deep-link params for the copy button.
@@ -249,10 +233,10 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
     };
   }, [mapRef, clustered, typeFilter, pollersOnly, neighborLines, styleId, packetFlow, borders, telemetry, telemetryOffered, selectedNodeId, searchParams]);
 
-  useMapNodes(mapRef, nodeIconResolverRef, isReady, scene.ambient, isDark, themeKey, clustered && !packetFlow, onSelectNode, selectedNodeId, packetFlow, scene.focus, `${regionKey}:${typeFilter}:${pollersOnly}:${scene.focusKey}`, scene.dotTypes, scene.dimAmbient);
-  useMapNeighbors(mapRef, isReady, scene.edges, themeKey);
-  useMapBorders(mapRef, isReady, borderData, themeKey);
-  useMapPacketFlow(mapRef, isReady, packetFlow, wsManager, themeKey, regionKey, isDark, scene.liveNodeIndex, onSelectNode);
+  useMapNodes(mapRef, nodeIconResolverRef, isReady, scene.ambient, isDark, renderKey, clustered && !packetFlow, onSelectNode, selectedNodeId, packetFlow, scene.focus, `${regionKey}:${typeFilter}:${pollersOnly}:${scene.focusKey}`, scene.dotTypes, scene.dimAmbient);
+  useMapNeighbors(mapRef, isReady, scene.edges, renderKey);
+  useMapBorders(mapRef, isReady, borderData, renderKey);
+  useMapPacketFlow(mapRef, isReady, packetFlow, wsManager, renderKey, regionKey, isDark, scene.liveNodeIndex, onSelectNode);
 
   return (
     <div className="relative flex flex-1 min-h-0 min-w-0 overflow-hidden">

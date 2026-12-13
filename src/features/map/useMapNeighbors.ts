@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
+import { useMapGeoJSONSource } from "./useMapGeoJSONSource";
 import { addMapLayer } from "./map-layers";
-import type { Map as MapLibreMap, GeoJSONSource, LineLayerSpecification, ExpressionSpecification } from "maplibre-gl";
+import type { Map as MapLibreMap, LineLayerSpecification, ExpressionSpecification } from "maplibre-gl";
 import type { FeatureCollection, LineString } from "geojson";
 import type { NeighborEdgeProps } from "./node-geojson";
 import { OBS_STOPS, AGE } from "./neighbor-thresholds";
@@ -39,10 +40,7 @@ export function useMapNeighbors(
   edges: EdgeFC,
   themeKey: string,
 ) {
-  const edgesRef = useRef(edges);
-  useEffect(() => {
-    edgesRef.current = edges;
-  }, [edges]);
+  useMapGeoJSONSource(mapRef, isReady, NEIGHBORS_SOURCE_ID, edges, themeKey);
 
   // build source + layer, and keep the line color in step with the palette
   useEffect(() => {
@@ -56,9 +54,6 @@ export function useMapNeighbors(
       paletteVar("--palette-primary", "#3B82F6"),
     );
 
-    if (!map.getSource(NEIGHBORS_SOURCE_ID)) {
-      map.addSource(NEIGHBORS_SOURCE_ID, { type: "geojson", data: edgesRef.current });
-    }
     if (!map.getLayer(NEIGHBORS_LINE_LAYER_ID)) {
       addMapLayer(map,
         {
@@ -77,14 +72,6 @@ export function useMapNeighbors(
     }
     map.setPaintProperty(NEIGHBORS_LINE_LAYER_ID, "line-color", lineColor);
   }, [mapRef, isReady, themeKey]);
-
-  // push new edge data as the selection / toggle / node set changes
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !isReady) return;
-    const src = map.getSource(NEIGHBORS_SOURCE_ID) as GeoJSONSource | undefined;
-    if (src) src.setData(edges);
-  }, [mapRef, isReady, edges, themeKey]);
 
   // remove the layer + source on unmount. Capturing map here is safe: it's the same instance for the
   // component's life. useMapLibre's map.remove() runs first, hence the try.

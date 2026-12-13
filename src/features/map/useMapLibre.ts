@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Map as MapLibreMap, NavigationControl, ScaleControl, AttributionControl, LngLatBounds } from "maplibre-gl";
+import { Map as MapLibreMap, LngLatBounds } from "maplibre-gl";
+import type { ScaleControl } from "maplibre-gl";
+import { installMapControls } from "./map-controls";
 import type { RasterDEMSourceSpecification } from "maplibre-gl";
 import "./maplibre-worker";
-import { localizeMapControls, mapLocale } from "./map-locale";
+import { mapLocale } from "./map-locale";
 import type { DistanceUnit } from "../../lib/units";
 import {
   DEM_TILES,
@@ -117,6 +119,7 @@ export function useMapLibre(
   const initialCameraRef = useRef(initialCamera); // read once at map creation (deep link is load-time only)
   const terrainRef = useRef(terrain);
   const [isReady, setIsReady] = useState(false);
+  const [styleGeneration, setStyleGeneration] = useState(0);
   const [error, setError] = useState<Error | null>(null);
 
   // keep styleId / callback readable inside the async map handlers without writing a ref during render
@@ -157,40 +160,28 @@ export function useMapLibre(
     mapRef.current = map;
     lastStyleIdRef.current = styleIdRef.current;
 
-    map.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
-    const scale = new ScaleControl({ unit: distanceUnitRef.current });
-    scaleRef.current = scale;
-    map.addControl(scale, "bottom-left");
-    map.addControl(new AttributionControl({ compact: true })); // bottom-right
-    const stopLocalizing = localizeMapControls(map.getContainer());
-    // maplibre pops the compact attribution open the first time the basemap credit loads (it tacks
-    // on .maplibregl-compact-show). Mark it .maplibregl-compact up front so it skips that and stays
-    // a bare (i) on load — clicking it still opens the credit.
-    const attrib = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
-    attrib?.classList.add("maplibregl-compact");
-    attrib?.classList.remove("maplibregl-compact-show");
+    const controls = installMapControls(map, { distanceUnit: distanceUnitRef.current, visualizePitch: true });
+    scaleRef.current = controls.scale;
 
     const onStyleReady = () => {
-      syncTerrain(map, terrainRef.current, resolveMapStyle(styleIdRef.current).dark);
+      // Initial style.load and load can both fire. A new generation is the
+      // overlay contract, even if React batches readiness transitions.
+      if (hasLoadedRef.current && !swapPendingRef.current) return;
+      syncTerrain(map, terrainRef.current, resolveMapStyle(lastStyleIdRef.current).dark);
       hasLoadedRef.current = true;
       swapPendingRef.current = false;
-      lastGoodStyleIdRef.current = styleIdRef.current;
+      lastGoodStyleIdRef.current = lastStyleIdRef.current;
+      setStyleGeneration((generation) => generation + 1);
       setIsReady(true);
       setError(null); // a successful (re)load clears any earlier transient/initial error
     };
     map.on("load", onStyleReady); // first paint (style.load does not reliably fire on initial load)
     map.on("style.load", onStyleReady); // re-add terrain (if on) after every setStyle
 
-    // The OpenFreeMap base styles ask for a handful of sprite icons their sprite doesn't ship (e.g.
-    // "circle-11"), so maplibre warns on every load. Hand it a transparent 1x1 for anything that
-    // isn't ours and the noise goes away — a missing icon already draws nothing, so the map looks
-    // identical. Our own markers all start with "node-" and are rasterized by useMapNodes, so we
-    // leave those alone. This lives here (not in useMapNodes) so it's installed before the base
-    // style's first paint, when those icons are first requested.
-    // maplibre allows one resolver per map, so node icons route through a slot useMapNodes fills.
+    // Only resolve our own marker images. Missing basemap assets belong to
+    // the style provider and must not be hidden with transparent dummy images.
     map.setMissingStyleImageResolver((id) => {
       if (id.startsWith("node-")) return nodeIconResolverRef.current?.(id);
-      if (!map.hasImage(id)) map.addImage(id, new ImageData(1, 1));
     });
 
     map.on("error", (e) => {
@@ -204,9 +195,10 @@ export function useMapLibre(
       // The new basemap failed mid-swap. setStyle keeps the old style (and our node layers)
       // rendered, so roll back to the last good style and tell MapView to revert the picker rather
       // than blanking the map under a fatal overlay.
-      if (swapPendingRef.current) {
+      if (swapPendingRef.current && hasLoadedRef.current) {
         swapPendingRef.current = false;
         lastStyleIdRef.current = lastGoodStyleIdRef.current;
+        setStyleGeneration((generation) => generation + 1);
         setIsReady(true);
         onStyleErrorRef.current?.(lastGoodStyleIdRef.current);
         return;
@@ -217,7 +209,12 @@ export function useMapLibre(
     });
 
     return () => {
-      stopLocalizing();
+      controls.dispose();
+      hasLoadedRef.current = false;
+      swapPendingRef.current = false;
+      lastFitKeyRef.current = null;
+      skipInitialFitRef.current = !!initialCameraRef.current;
+      scaleRef.current = null;
       map.remove();
       mapRef.current = null;
       setIsReady(false);
@@ -283,5 +280,5 @@ export function useMapLibre(
     });
   }, [fitPoints, isReady, fitScope]);
 
-  return { containerRef, mapRef, isReady, error, nodeIconResolverRef };
+  return { containerRef, mapRef, isReady, error, nodeIconResolverRef, styleGeneration };
 }

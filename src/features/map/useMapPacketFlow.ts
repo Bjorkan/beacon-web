@@ -128,8 +128,16 @@ export function useMapPacketFlow(
       else populated.add(sourceId);
     }
 
+    let lastFrame = -Infinity;
     function frame() {
       const now = performance.now();
+      // Rendering is capped independently of display refresh rate. Hop
+      // timing still uses the monotonic clock, so routes do not slow down.
+      if (now - lastFrame < 32) {
+        rafRef.current = requestAnimationFrame(frame);
+        return;
+      }
+      lastFrame = now;
 
       const dots: Feature<Point>[] = [];
       const lines: Feature<LineString>[] = [];
@@ -291,7 +299,7 @@ export function useMapPacketFlow(
 
   // launch a flow per observed packet; tear the animation down when disabled
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !isReady) return;
     const map = mapRef.current;
     const unsub = wsManager.onPacketObservation((data) => {
       const obs = data.observation;
@@ -314,7 +322,7 @@ export function useMapPacketFlow(
       unsub();
       clearFlows(map);
     };
-  }, [enabled, wsManager, mapRef, startLoop, clearFlows]);
+  }, [enabled, isReady, themeKey, wsManager, mapRef, startLoop, clearFlows]);
 
   // clear on region change (paths came from the old dataset)
   useEffect(() => {

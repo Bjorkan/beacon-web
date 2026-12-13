@@ -137,12 +137,25 @@ describe("useMapLibre deep-link fit", () => {
     const { map, rerender } = mount({ fitPoints: null, fitScope: "ottawa" });
     rerender({ fitPoints: [[-75.7, 45.3]], fitScope: "ottawa" });
     expect(map.fitBounds).not.toHaveBeenCalled();
+    expect(map.flyTo).not.toHaveBeenCalled();
   });
 
   it("frames a newly selected region when the linked one had no airport coords", () => {
     const { map, rerender } = mount({ fitPoints: null, fitScope: "nowhere" });
     rerender({ fitPoints: [[-79.6, 43.7]], fitScope: "toronto" });
     expect(map.fitBounds).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useMapLibre style lifecycle", () => {
+  it("increments the generation once per style, including a batched swap", () => {
+    const { map, result, rerender } = mount({ fitPoints: null });
+    const first = result.current.styleGeneration;
+    act(() => map.fire("style.load"));
+    expect(result.current.styleGeneration).toBe(first);
+    rerender({ styleId: "liberty", fitPoints: null });
+    act(() => map.fire("style.load"));
+    expect(result.current.styleGeneration).toBe(first + 1);
   });
 });
 

@@ -66,8 +66,7 @@ const RING_R = 29; // outer ring radius in the (padded) 88-unit viewBox
 export const nodeObserverIconId = (type: string): string => `${nodeIconId(type)}-observer`;
 export const nodePollerIconId = (type: string): string => `${nodeIconId(type)}-poller`;
 
-// Selection ring as a SYMBOL (not a circle) so it can ride onto a spiderfied leaf — see
-// syncLeafSelectionRing in useMapNodes.
+// A selection ring is rendered as a symbol, aligned with the marker on pitched terrain.
 export const SELECTION_RING_ICON_ID = "node-selection-ring";
 
 // Every image id the map layers reference, so they can be provided up front (one per cluster density).

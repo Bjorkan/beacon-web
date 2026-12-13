@@ -26,7 +26,7 @@ import { useMapNodes } from "../../../src/features/map/useMapNodes";
 
 // map stub that keeps a real layer stack so addLayer's beforeId placement can be asserted
 function stackMap(layers: string[], specs: Record<string, unknown>[] = []): MapLibreMap {
-  const sources = new Map<string, { setData: ReturnType<typeof vi.fn>; setClusterOptions: ReturnType<typeof vi.fn> }>();
+  const sources = new Map<string, { setData: ReturnType<typeof vi.fn>; setClusterOptions: ReturnType<typeof vi.fn>; getClusterOptions: () => { cluster: boolean } }>();
   const fns = new Map<PropertyKey, unknown>();
   const canvas = { style: {} as Record<string, string> };
   const impl: Record<string, unknown> = {
@@ -40,7 +40,10 @@ function stackMap(layers: string[], specs: Record<string, unknown>[] = []): MapL
     },
     removeLayer: (id: string) => layers.splice(layers.indexOf(id), 1),
     getSource: (id: string) => sources.get(id),
-    addSource: (id: string) => sources.set(id, { setData: vi.fn(), setClusterOptions: vi.fn() }),
+    addSource: (id: string, spec: { cluster?: boolean }) => {
+      let cluster = !!spec.cluster;
+      sources.set(id, { setData: vi.fn(), getClusterOptions: () => ({ cluster }), setClusterOptions: vi.fn((next: { cluster: boolean }) => { cluster = next.cluster; }) });
+    },
     removeSource: (id: string) => sources.delete(id),
     getStyle: () => ({ layers: layers.map((id) => ({ id })) }),
   };

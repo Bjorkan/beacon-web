@@ -23,7 +23,7 @@ function stubMap(): MapLibreMap {
   return new Proxy({} as MapLibreMap, {
     get(_, key) {
       if (key === "getCanvas") return () => canvas;
-      if (key === "getSource") return () => ({ setData: vi.fn() });
+      if (key === "getSource") return () => ({ setData: vi.fn(), getClusterOptions: () => ({ cluster: true }) });
       if (key === "then") return undefined;
       if (!fns.has(key)) fns.set(key, vi.fn());
       return fns.get(key);
