@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useMapLibre } from "./useMapLibre";
 import { useMapNodes } from "./useMapNodes";
@@ -27,10 +27,7 @@ import { useTheme } from "../../hooks/useTheme";
 import { useWsNodeUpdateHandler } from "../../hooks/useWsHandlers";
 import { getIatas } from "../../api/client";
 import { nodeNeighborsOptions } from "../nodes/node-queries";
-import { upsertNodePages } from "../nodes/node-updates";
 import type { WsManager } from "../../api/ws-manager";
-import type { NodeSummary } from "../nodes/types";
-import type { CursorPage } from "../../types/api";
 import type { WsNodeUpdate } from "../../types/ws";
 
 interface MapViewProps {
@@ -149,26 +146,19 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
   const { data: iatas } = useQuery({ queryKey: ["iatas"], queryFn: getIatas, staleTime: 60_000 });
 
   // nodes for the selected region (its own key, independent of the Nodes-table filters/page cap).
-  // Pages in 50 at a time so the map fills batch by batch; nodesKey matches the hook's query key.
-  const nodesKey = useMemo(() => ["map-nodes", regionKey], [regionKey]);
-  const { nodes, loadedCount, isPaging, isError: nodesError } = useMapNodesData(selectedIatas, regionKey, { enabled: !regionPending });
+  const { nodes, loadedCount, isPaging, isError: nodesError } = useMapNodesData(selectedIatas, regionKey, { enabled: !regionPending, wsManager });
 
-  // patch-or-insert the live update into the paged node cache (the shared helper preserves refs
-  // when nothing changed, so a same-values re-advert doesn't trigger a full map repaint); brand-new
-  // nodes are appended from the event itself since the cache never refetches on its own.
+  // The map data hook synchronizes the paged cache; the panel keeps its shared detail query.
   const handleNodeUpdate = useCallback(
     (data: WsNodeUpdate["data"]) => {
       if (regionPending || (selectedIatas && !selectedIatas.includes(data.iata)
         && !data.iatas?.some((entry) => selectedIatas.includes(entry.iata)))) return;
-      queryClient.setQueryData<InfiniteData<CursorPage<NodeSummary>>>(nodesKey, (old) =>
-        upsertNodePages(old, data),
-      );
       // mirror NodeTable: refresh the shared detail panel when the open node changes live
       if (selectedNodeId === data.nodeId) {
         queryClient.invalidateQueries({ queryKey: ["node", data.nodeId] });
       }
     },
-    [queryClient, nodesKey, selectedNodeId, selectedIatas, regionPending],
+    [queryClient, selectedNodeId, selectedIatas, regionPending],
   );
   useWsNodeUpdateHandler(wsManager, handleNodeUpdate);
 

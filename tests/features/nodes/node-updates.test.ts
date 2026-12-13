@@ -199,3 +199,17 @@ describe("isPoller patching", () => {
     expect(patchNodeSummary(list, update({ nodeId: "a", name: "Node 1", lat: 45, lng: -75 }))).toBe(list);
   });
 });
+
+it("updates map classification and preserves an unchanged IATA list", () => {
+  const iatas = [{ iata: "YOW", lastHeard: 1 }];
+  const list = [node({ name: "Keep", iatas, isObserver: false })];
+  const out = patchNodeSummary(list, update({
+    name: "Keep", nodeType: 2, nodeTypeName: "companion", isObserver: true,
+    iatas: [{ iata: "YOW", lastHeard: 1 }],
+  }))!;
+  expect(out[0]).toMatchObject({ nodeType: 2, nodeTypeName: "companion", isObserver: true });
+  expect(out[0]!.iatas).toBe(iatas);
+  expect(patchNodeSummary(out, update({
+    name: "Keep", nodeType: 2, nodeTypeName: "companion", isObserver: true, iatas,
+  }))).toBe(out);
+});

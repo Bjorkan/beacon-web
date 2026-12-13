@@ -16,9 +16,16 @@ export function patchNodeSummary(
   const idx = list.findIndex((n) => n.id === data.nodeId);
   if (idx === -1) return list;
   const prev = list[idx]!;
-  // only name/coords move in practice; nodeType/iatas are near-static, so we drop data.nodeType here
-  // and let a reload carry a rare type change rather than keep a numeric-type lookup in sync
+  // Keep the old name on an empty advert; update classification when the event supplies it.
   const name = data.name || prev.name;
+  const nodeType = data.nodeTypeName ? data.nodeType : prev.nodeType;
+  const nodeTypeName = data.nodeTypeName || prev.nodeTypeName;
+  const isObserver = data.isObserver ?? prev.isObserver;
+  const radio = data.radio ?? prev.radio;
+  const defaultScope = data.defaultScope ?? prev.defaultScope;
+  const iatas = data.iatas && (data.iatas.length !== prev.iatas.length ||
+    data.iatas.some((entry, i) => entry.iata !== prev.iatas[i]?.iata || entry.lastHeard !== prev.iatas[i]?.lastHeard))
+    ? data.iatas : prev.iatas;
   const lat = data.lat === undefined ? prev.lat : data.lat;
   const lng = data.lng === undefined ? prev.lng : data.lng;
   const possiblyForeign = data.possiblyForeign === undefined ? prev.possiblyForeign : data.possiblyForeign ?? undefined;
@@ -27,9 +34,11 @@ export function patchNodeSummary(
   const lastSeen = heardAt === undefined || prev.lastSeen == null ? prev.lastSeen : Math.max(prev.lastSeen, heardAt);
   // a re-advert that re-sends the same values must keep the SAME ref so the page patch no-ops
   // (otherwise an unchanged node would trigger a full map FeatureCollection rebuild + setData)
-  if (name === prev.name && lat === prev.lat && lng === prev.lng && possiblyForeign === prev.possiblyForeign && isPoller === prev.isPoller && lastSeen === prev.lastSeen) return list;
+  if (name === prev.name && lat === prev.lat && lng === prev.lng && possiblyForeign === prev.possiblyForeign && isPoller === prev.isPoller && lastSeen === prev.lastSeen
+    && nodeType === prev.nodeType && nodeTypeName === prev.nodeTypeName && isObserver === prev.isObserver
+    && radio === prev.radio && defaultScope === prev.defaultScope && iatas === prev.iatas) return list;
   const updated = [...list];
-  updated[idx] = { ...prev, name, lat, lng, possiblyForeign, isPoller, lastSeen };
+  updated[idx] = { ...prev, name, lat, lng, possiblyForeign, isPoller, lastSeen, nodeType, nodeTypeName, isObserver, radio, defaultScope, iatas };
   return updated;
 }
 
@@ -66,7 +75,7 @@ export function patchNodePages(
 
 // Patch-or-insert for the map's unfiltered node cache. A nodeUpdate event carries a full summary,
 // so a node we've never fetched can join the map live instead of waiting for a reload (the cache
-// never refetches on its own — staleTime is Infinity).
+// also gets a periodic topology refresh).
 export function upsertNodePages(
   old: InfiniteData<CursorPage<NodeSummary>> | undefined,
   data: WsNodeUpdate["data"],
