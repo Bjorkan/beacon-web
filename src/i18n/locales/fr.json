@@ -781,7 +781,6 @@
       "pollersOnly": "Interrogateurs seulement",
       "clustering": "Regroupement",
       "clusteringLiveNote": "Désactivé tant que la carte en direct est active",
-      "clusteringFocusNote": "Le regroupement est suspendu lors de l’inspection d’un nœud et de ses voisins.",
       "neighborLines": "Liens de voisinage",
       "neighborLinesLabel": "Liens de voisinage",
       "neighborLinesLiveNote": "Toutes les lignes sont désactivées tant que la carte en direct est active",

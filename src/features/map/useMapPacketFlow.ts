@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { addMapLayer } from "./map-layers";
 import type {
   Map as MapLibreMap,
   GeoJSONSource,
@@ -180,7 +181,7 @@ export function useMapPacketFlow(
       map.addSource(PACKET_FLOW_TRAIL_SOURCE_ID, { type: "geojson", data: EMPTY_FC });
     }
     if (!map.getLayer(PACKET_FLOW_TRAIL_LAYER_ID)) {
-      map.addLayer({
+      addMapLayer(map, {
         id: PACKET_FLOW_TRAIL_LAYER_ID,
         type: "line",
         source: PACKET_FLOW_TRAIL_SOURCE_ID,
@@ -192,9 +193,8 @@ export function useMapPacketFlow(
     if (!map.getSource(LIVE_LIT_SOURCE_ID)) {
       map.addSource(LIVE_LIT_SOURCE_ID, { type: "geojson", data: EMPTY_FC });
     }
-    const beforeHalo = map.getLayer(PACKET_FLOW_DOT_HALO_LAYER_ID) ? PACKET_FLOW_DOT_HALO_LAYER_ID : undefined;
     if (!map.getLayer(LIVE_LIT_LABEL_LAYER_ID)) {
-      map.addLayer({
+      addMapLayer(map, {
         id: LIVE_LIT_LABEL_LAYER_ID,
         type: "symbol",
         source: LIVE_LIT_SOURCE_ID,
@@ -210,12 +210,12 @@ export function useMapPacketFlow(
           "symbol-z-order": "source",
         },
         paint: { "text-color": textColor, "text-halo-color": halo, "text-halo-width": 1.5, "text-opacity": ["get", "glow"] },
-      } as SymbolLayerSpecification, beforeHalo);
+      } as SymbolLayerSpecification);
     }
     map.setPaintProperty(LIVE_LIT_LABEL_LAYER_ID, "text-color", textColor);
     map.setPaintProperty(LIVE_LIT_LABEL_LAYER_ID, "text-halo-color", halo);
     if (!map.getLayer(LIVE_LIT_ICON_LAYER_ID)) {
-      map.addLayer({
+      addMapLayer(map, {
         id: LIVE_LIT_ICON_LAYER_ID,
         type: "symbol",
         source: LIVE_LIT_SOURCE_ID,
@@ -227,14 +227,14 @@ export function useMapPacketFlow(
           "symbol-z-order": "source",
         },
         paint: { "icon-opacity": ["get", "glow"] },
-      } as SymbolLayerSpecification, beforeHalo);
+      } as SymbolLayerSpecification);
     }
 
     if (!map.getSource(PACKET_FLOW_DOT_SOURCE_ID)) {
       map.addSource(PACKET_FLOW_DOT_SOURCE_ID, { type: "geojson", data: EMPTY_FC });
     }
     if (!map.getLayer(PACKET_FLOW_DOT_HALO_LAYER_ID)) {
-      map.addLayer({
+      addMapLayer(map, {
         id: PACKET_FLOW_DOT_HALO_LAYER_ID,
         type: "circle",
         source: PACKET_FLOW_DOT_SOURCE_ID,
@@ -242,7 +242,7 @@ export function useMapPacketFlow(
       } as CircleLayerSpecification);
     }
     if (!map.getLayer(PACKET_FLOW_DOT_LAYER_ID)) {
-      map.addLayer({
+      addMapLayer(map, {
         id: PACKET_FLOW_DOT_LAYER_ID,
         type: "circle",
         source: PACKET_FLOW_DOT_SOURCE_ID,

@@ -68,7 +68,6 @@ interface MapSettingsPanelProps {
   buildShareParams: () => Record<string, string | null>;
   // Live Map forces clustering off while it runs; the saved choice comes back afterwards
   liveMap?: boolean;
-  focusUnclustered?: boolean;
 }
 
 export function MapSettingsPanel({
@@ -90,7 +89,6 @@ export function MapSettingsPanel({
   onPollersOnlyChange,
   buildShareParams,
   liveMap = false,
-  focusUnclustered = false,
 }: MapSettingsPanelProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -166,13 +164,12 @@ export function MapSettingsPanel({
             <SegmentedControl
               ariaLabel={t("map.clustering")}
               options={[on, off]}
-              value={clustered && !liveMap && !focusUnclustered ? "on" : "off"}
+              value={clustered && !liveMap ? "on" : "off"}
               onChange={(v) => onClusteredChange(v === "on")}
               className="w-full"
-              disabled={liveMap || focusUnclustered}
+              disabled={liveMap}
             />
             {liveMap && <div className="text-[9px] text-text-dim mt-1">{t("map.clusteringLiveNote")}</div>}
-            {focusUnclustered && <div className="text-[9px] text-text-dim mt-1">{t("map.clusteringFocusNote")}</div>}
           </Section>
           <Section title={t("map.neighborLines")}>
             <SegmentedControl

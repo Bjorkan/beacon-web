@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
+import { addMapLayer } from "./map-layers";
 import type { Map as MapLibreMap, GeoJSONSource, LineLayerSpecification, ExpressionSpecification } from "maplibre-gl";
 import type { FeatureCollection, LineString } from "geojson";
 import type { NeighborEdgeProps } from "./node-geojson";
 import { OBS_STOPS, AGE } from "./neighbor-thresholds";
-import { NEIGHBORS_SOURCE_ID, NEIGHBORS_LINE_LAYER_ID, NODES_CLUSTER_LAYER_ID } from "./types";
+import { NEIGHBORS_SOURCE_ID, NEIGHBORS_LINE_LAYER_ID } from "./types";
 
 type EdgeFC = FeatureCollection<LineString, NeighborEdgeProps>;
 
@@ -59,7 +60,7 @@ export function useMapNeighbors(
       map.addSource(NEIGHBORS_SOURCE_ID, { type: "geojson", data: edgesRef.current });
     }
     if (!map.getLayer(NEIGHBORS_LINE_LAYER_ID)) {
-      map.addLayer(
+      addMapLayer(map,
         {
           id: NEIGHBORS_LINE_LAYER_ID,
           type: "line",
@@ -72,12 +73,9 @@ export function useMapNeighbors(
             "line-opacity": NEIGHBOR_OPACITY,
           },
         } as LineLayerSpecification,
-        // beneath the node markers; guard the beforeId in case the nodes layer isn't added yet
-        map.getLayer(NODES_CLUSTER_LAYER_ID) ? NODES_CLUSTER_LAYER_ID : undefined,
       );
     }
     map.setPaintProperty(NEIGHBORS_LINE_LAYER_ID, "line-color", lineColor);
-    (map.getSource(NEIGHBORS_SOURCE_ID) as GeoJSONSource).setData(edgesRef.current);
   }, [mapRef, isReady, themeKey]);
 
   // push new edge data as the selection / toggle / node set changes
@@ -86,7 +84,7 @@ export function useMapNeighbors(
     if (!map || !isReady) return;
     const src = map.getSource(NEIGHBORS_SOURCE_ID) as GeoJSONSource | undefined;
     if (src) src.setData(edges);
-  }, [mapRef, isReady, edges]);
+  }, [mapRef, isReady, edges, themeKey]);
 
   // remove the layer + source on unmount. Capturing map here is safe: it's the same instance for the
   // component's life. useMapLibre's map.remove() runs first, hence the try.

@@ -11,8 +11,8 @@ import { useMapBordersData } from "./useMapBordersData";
 import { useMapPacketFlow } from "./useMapPacketFlow";
 import { PacketFlowButton } from "./PacketFlowButton";
 import { useMapNodesData } from "./useMapNodesData";
-import { nodesToFeatureCollection, filterByNodeType, filterByPoller, buildMapNeighborScene } from "./node-geojson";
-import { buildLiveNodeIndex, idleDotTypes, withSelectedNode, liveNeighborLines } from "./live-map";
+import { useMapScene } from "./useMapScene";
+import { liveNeighborLines } from "./live-map";
 import { MapSettingsPanel } from "./MapSettingsPanel";
 import { parseMapView, parseNodeType, buildMapParams, type MapViewSnapshot } from "./map-url";
 import { MAP_STYLE_STORAGE_KEY, DEFAULT_STYLE_ID, resolveMapStyle, MAP_NEIGHBOR_LINES_STORAGE_KEY, MAP_CLUSTER_STORAGE_KEY, MAP_NODE_TYPE_STORAGE_KEY, MAP_POLLERS_ONLY_STORAGE_KEY, MAP_BORDERS_STORAGE_KEY, MAP_TERRAIN_STORAGE_KEY, MAP_TELEMETRY_STORAGE_KEY, DEFAULT_CENTER, DEFAULT_ZOOM, type NeighborLinesMode } from "./types";
@@ -183,16 +183,6 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
   // adopt new labels only when their content differs, so a no-op tick doesn't rebuild the node source
   const [labels, setLabels] = useState(nextLabels);
   if (stableLabels(labels, nextLabels) !== labels) setLabels(nextLabels);
-  const baseFc = useMemo(() => nodesToFeatureCollection(nodes, labels), [nodes, labels]);
-  const geojson = useMemo(() => filterByPoller(filterByNodeType(baseFc, typeFilter), pollersOnly), [baseFc, typeFilter, pollersOnly]);
-  // Live Map lights crossed nodes from the unfiltered list and draws idle nodes as dots
-  const liveNodeIndex = useMemo(() => buildLiveNodeIndex(baseFc), [baseFc]);
-  const dotTypes = useMemo(() => idleDotTypes(typeFilter), [typeFilter]);
-  const mapGeojson = useMemo(
-    () => (packetFlow ? withSelectedNode(geojson, baseFc, selectedNodeId) : geojson),
-    [packetFlow, geojson, baseFc, selectedNodeId],
-  );
-
   // Selected mode colours the one node's edges by observation count + freshness, which only the node
   // detail endpoint carries (the list's neighborIds are bare uuids). Shares the panel's query cache
   // (same key), so selecting a node — which opens the panel — usually has this already warm.
@@ -203,28 +193,17 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
     refetchIntervalInBackground: false,
   });
 
-  // Derive both lines and focus from the same visible nodes and the same coordinates.
-  // Live mode draws idle dots only for the configured types plus the selected marker.
-  const visibleIds = useMemo(() => new Set(mapGeojson.features
-    .filter((f) => !packetFlow || f.properties.id === selectedNodeId || dotTypes.includes(f.properties.nodeTypeName))
-    .map((f) => f.properties.id)), [mapGeojson, packetFlow, selectedNodeId, dotTypes]);
   const [neighborNow, setNeighborNow] = useState(Date.now);
   useEffect(() => {
     if (shownNeighborLines !== "selected" || !selectedNodeId) return;
-    setNeighborNow(Date.now());
+    const initialTick = setTimeout(() => setNeighborNow(Date.now()), 0);
     const timer = setInterval(() => setNeighborNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
+    return () => { clearTimeout(initialTick); clearInterval(timer); };
   }, [shownNeighborLines, selectedNodeId]);
-  const { edges: neighborEdges, focusIds } = useMemo(
-    () => buildMapNeighborScene(nodes, visibleIds, shownNeighborLines, selectedNodeId, focusNeighbors, neighborNow),
-    [nodes, visibleIds, shownNeighborLines, selectedNodeId, focusNeighbors, neighborNow],
-  );
 
-  // A focused node and its neighbors must have real markers at the line endpoints.
-  // Keep the user's clustering preference intact and restore it when focus closes.
-  const focusUnclustered = !packetFlow && shownNeighborLines !== "off"
-    && !!selectedNodeId && visibleIds.has(selectedNodeId);
-  const effectiveClustered = clustered && !packetFlow && !focusUnclustered;
+  const scene = useMapScene({ nodes, labels, typeFilter, pollersOnly,
+    live: packetFlow, mode: shownNeighborLines, selectedId: selectedNodeId,
+    neighbors: focusNeighbors, now: neighborNow });
 
   // IATA coords to frame: the selection's airports, or every airport for "All". Regions carry no
   // bounds from the API, so their member IATAs stand in for the extent.
@@ -270,10 +249,10 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
     };
   }, [mapRef, clustered, typeFilter, pollersOnly, neighborLines, styleId, packetFlow, borders, telemetry, telemetryOffered, selectedNodeId, searchParams]);
 
-  useMapNodes(mapRef, nodeIconResolverRef, isReady, mapGeojson, isDark, themeKey, effectiveClustered, onSelectNode, selectedNodeId, packetFlow, focusIds, `${regionKey}:${typeFilter}:${pollersOnly}`, dotTypes);
-  useMapNeighbors(mapRef, isReady, neighborEdges, themeKey);
+  useMapNodes(mapRef, nodeIconResolverRef, isReady, scene.ambient, isDark, themeKey, clustered && !packetFlow, onSelectNode, selectedNodeId, packetFlow, scene.focus, `${regionKey}:${typeFilter}:${pollersOnly}:${scene.focusKey}`, scene.dotTypes, scene.dimAmbient);
+  useMapNeighbors(mapRef, isReady, scene.edges, themeKey);
   useMapBorders(mapRef, isReady, borderData, themeKey);
-  useMapPacketFlow(mapRef, isReady, packetFlow, wsManager, themeKey, regionKey, isDark, liveNodeIndex, onSelectNode);
+  useMapPacketFlow(mapRef, isReady, packetFlow, wsManager, themeKey, regionKey, isDark, scene.liveNodeIndex, onSelectNode);
 
   return (
     <div className="relative flex flex-1 min-h-0 min-w-0 overflow-hidden">
@@ -300,7 +279,6 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
         onTelemetryChange={telemetryOffered ? handleTelemetryChange : undefined}
         buildShareParams={buildShareParams}
         liveMap={packetFlow}
-        focusUnclustered={focusUnclustered}
       />
       <PacketFlowButton active={packetFlow} onToggle={() => setPacketFlow((v) => !v)} />
       {/* streams in 50 at a time; the count climbs as pages land, then the pill disappears */}

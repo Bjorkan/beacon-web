@@ -3,6 +3,8 @@ import { renderHook } from "@testing-library/react";
 import type { Map as MapLibreMap } from "maplibre-gl";
 import {
   NODES_CLUSTER_LAYER_ID,
+  NODES_SOURCE_ID,
+  FOCUS_POINT_LAYER_ID, FOCUS_TELEMETRY_LAYER_ID,
   NODES_POINT_LAYER_ID,
   NODES_TELEMETRY_LAYER_ID,
   NODES_SELECTED_LAYER_ID,
@@ -24,7 +26,7 @@ import { useMapNodes } from "../../../src/features/map/useMapNodes";
 
 // map stub that keeps a real layer stack so addLayer's beforeId placement can be asserted
 function stackMap(layers: string[], specs: Record<string, unknown>[] = []): MapLibreMap {
-  const sources = new Set<string>();
+  const sources = new Map<string, { setData: ReturnType<typeof vi.fn>; setClusterOptions: ReturnType<typeof vi.fn> }>();
   const fns = new Map<PropertyKey, unknown>();
   const canvas = { style: {} as Record<string, string> };
   const impl: Record<string, unknown> = {
@@ -37,8 +39,8 @@ function stackMap(layers: string[], specs: Record<string, unknown>[] = []): MapL
       else layers.push(spec.id);
     },
     removeLayer: (id: string) => layers.splice(layers.indexOf(id), 1),
-    getSource: (id: string) => (sources.has(id) ? { setData: vi.fn() } : undefined),
-    addSource: (id: string) => sources.add(id),
+    getSource: (id: string) => sources.get(id),
+    addSource: (id: string) => sources.set(id, { setData: vi.fn(), setClusterOptions: vi.fn() }),
     removeSource: (id: string) => sources.delete(id),
     getStyle: () => ({ layers: layers.map((id) => ({ id })) }),
   };
@@ -159,18 +161,25 @@ describe("useMapNodes layer order", () => {
     expect(spec.layout["text-padding"]).toBe(0);
   });
 
-  it("fades the telemetry text of unrelated nodes with the names when a focus set is shown", () => {
-    const map = stackMap([NODES_TELEMETRY_LAYER_ID, NODES_POINT_LAYER_ID]);
+  it("uses a separate focus layer and excludes ambient labels from layout", () => {
+    const map = stackMap([]);
     const geojson = { type: "FeatureCollection" as const, features: [] };
-    const fresh = ["case", ["boolean", ["get", "telemetryOld"], false], 0.45, 1];
-    const { rerender } = renderHook(
-      ({ focus }: { focus: string[] | null }) => useMapNodes({ current: map }, { current: null }, true, geojson, true, "dark", false, () => {}, null, false, focus),
-      { initialProps: { focus: null as string[] | null } },
-    );
-    expect(vi.mocked(map.setPaintProperty).mock.calls.filter((c) => c[0] === NODES_TELEMETRY_LAYER_ID).at(-1)![2]).toEqual(fresh);
-    rerender({ focus: ["n1"] });
-    expect(vi.mocked(map.setPaintProperty).mock.calls.filter((c) => c[0] === NODES_TELEMETRY_LAYER_ID).at(-1)).toEqual([
-      NODES_TELEMETRY_LAYER_ID, "text-opacity", ["case", ["in", ["get", "id"], ["literal", ["n1"]]], fresh, 0],
-    ]);
+    renderHook(() => useMapNodes({ current: map }, { current: null }, true, geojson, true, "dark", true, () => {}, "n1", false, geojson, "", undefined, true));
+    expect(map.setLayoutProperty).toHaveBeenCalledWith(NODES_TELEMETRY_LAYER_ID, "visibility", "none");
+    expect(map.setLayoutProperty).toHaveBeenCalledWith(NODES_POINT_LAYER_ID, "text-field", "");
+    expect(map.setLayoutProperty).toHaveBeenCalledWith(FOCUS_TELEMETRY_LAYER_ID, "visibility", "visible");
+    expect(map.setPaintProperty).toHaveBeenCalledWith(FOCUS_POINT_LAYER_ID, "icon-opacity", 1);
+  });
+
+  it("toggles clustering through MapLibre without recreating the source or layers", () => {
+    const map = stackMap([]);
+    const geojson = { type: "FeatureCollection" as const, features: [] };
+    const { rerender } = renderHook(({ clustered }) =>
+      useMapNodes({ current: map }, { current: null }, true, geojson, true, "dark", clustered, () => {}, null, false, null),
+      { initialProps: { clustered: true } });
+    const source = map.getSource(NODES_SOURCE_ID);
+    rerender({ clustered: false });
+    expect(map.getSource(NODES_SOURCE_ID)).toBe(source);
+    expect((source as unknown as { setClusterOptions: unknown }).setClusterOptions).toHaveBeenCalledWith({ cluster: false });
   });
 });

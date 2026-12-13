@@ -95,6 +95,10 @@ export const IATA_PITCH = 45;
 export const NODES_SOURCE_ID = "nodes";
 export const NODES_CLUSTER_LAYER_ID = "nodes-clusters"; // symbol layer (bubble icon + count)
 export const NODES_POINT_LAYER_ID = "nodes-unclustered";
+export const FOCUS_SOURCE_ID = "focus-nodes";
+export const FOCUS_POINT_LAYER_ID = "focus-nodes-icons";
+export const FOCUS_TELEMETRY_LAYER_ID = "focus-nodes-telemetry";
+export const FOCUS_SELECTED_LAYER_ID = "focus-nodes-selected";
 export const NODES_SELECTED_LAYER_ID = "nodes-selected"; // circle ring under the selected node's icon
 // Same ring for a node shown as a spiderfied leaf (it's inside a cluster, so the id-filtered
 // NODES_SELECTED_LAYER_ID can't reach it). Fed by its own geojson source, pointed at the leaf.
