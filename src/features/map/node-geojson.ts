@@ -1,6 +1,7 @@
 import type { Feature, FeatureCollection, LineString, Point } from "geojson";
 import type { NodeSummary, NodeNeighbor } from "../nodes/types";
 import { hasMapLocation } from "./location";
+import type { NeighborLinesMode } from "./types";
 
 // Build the maplibre GeoJSON source from the nodes API response. Properties stay primitive because
 // clustering serializes them, and there's no maplibre import, so this stays unit-testable.
@@ -25,6 +26,7 @@ export function nodesToFeatureCollection(
     const label = labels?.get(n.id);
     features.push({
       type: "Feature",
+      id: n.id,
       // GeoJSON/maplibre order is [lng, lat]; the API sends decimal degrees as-is
       geometry: { type: "Point", coordinates: [n.lng, n.lat] },
       properties: {
@@ -162,4 +164,35 @@ export function filterByPoller(
 ): FeatureCollection<Point, NodeFeatureProps> {
   if (!pollersOnly) return fc;
   return { ...fc, features: fc.features.filter((f) => f.properties.isPoller) };
+}
+
+// A single projection of the visible map dataset. A detail response supplies link
+// metrics, not marker coordinates: positions come from the same node list as the
+// markers. Hidden, unlocated or not-yet-loaded nodes cannot leave dangling lines.
+export function buildMapNeighborScene(
+  nodes: NodeSummary[],
+  visibleIds: ReadonlySet<string>,
+  mode: NeighborLinesMode,
+  selectedId: string | null,
+  neighbors: NodeNeighbor[] | undefined,
+  now: number,
+): { edges: FeatureCollection<LineString, NeighborEdgeProps>; focusIds: string[] | null } {
+  const empty: FeatureCollection<LineString, NeighborEdgeProps> = { type: "FeatureCollection", features: [] };
+  if (mode === "off") return { edges: empty, focusIds: null };
+  const visible = nodes.filter((n) => visibleIds.has(n.id) && hasMapLocation(n));
+  if (mode === "on") return {
+    edges: buildNeighborEdges(visible, "on", selectedId),
+    focusIds: neighborFocusIds(visible, selectedId),
+  };
+  const byId = new Map(visible.map((n) => [n.id, n]));
+  const selected = selectedId ? byId.get(selectedId) : undefined;
+  if (!selected) return { edges: empty, focusIds: null };
+  const located = (neighbors ?? []).flatMap((neighbor) => {
+    const current = byId.get(neighbor.id);
+    if (!current || neighbor.id === selected.id || !hasMapLocation(current)) return [];
+    return [{ ...neighbor, lat: current.lat, lng: current.lng }];
+  });
+  const edges = buildFocusedNeighborEdges(selected, located, now);
+  const focusIds = new Set([selected.id, ...located.map((n) => n.id)]);
+  return { edges, focusIds: focusIds.size > 1 ? [...focusIds] : null };
 }

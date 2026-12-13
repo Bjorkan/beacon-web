@@ -11,12 +11,11 @@ import { useMapBordersData } from "./useMapBordersData";
 import { useMapPacketFlow } from "./useMapPacketFlow";
 import { PacketFlowButton } from "./PacketFlowButton";
 import { useMapNodesData } from "./useMapNodesData";
-import { nodesToFeatureCollection, filterByNodeType, filterByPoller, buildNeighborEdges, buildFocusedNeighborEdges, neighborFocusIds, type NeighborEdgeProps } from "./node-geojson";
+import { nodesToFeatureCollection, filterByNodeType, filterByPoller, buildMapNeighborScene } from "./node-geojson";
 import { buildLiveNodeIndex, idleDotTypes, withSelectedNode, liveNeighborLines } from "./live-map";
 import { MapSettingsPanel } from "./MapSettingsPanel";
 import { parseMapView, parseNodeType, buildMapParams, type MapViewSnapshot } from "./map-url";
 import { MAP_STYLE_STORAGE_KEY, DEFAULT_STYLE_ID, resolveMapStyle, MAP_NEIGHBOR_LINES_STORAGE_KEY, MAP_CLUSTER_STORAGE_KEY, MAP_NODE_TYPE_STORAGE_KEY, MAP_POLLERS_ONLY_STORAGE_KEY, MAP_BORDERS_STORAGE_KEY, MAP_TERRAIN_STORAGE_KEY, MAP_TELEMETRY_STORAGE_KEY, DEFAULT_CENTER, DEFAULT_ZOOM, type NeighborLinesMode } from "./types";
-import type { FeatureCollection, LineString } from "geojson";
 import { EmptyState } from "../../components/EmptyState";
 import { LoadingPill } from "../../components/LoadingPill";
 import { useMapTelemetry } from "./useMapTelemetry";
@@ -26,14 +25,13 @@ import { useRegion, useRegionSelection } from "../../hooks/useRegion";
 import { serializeSelection } from "../../hooks/region-selection";
 import { useTheme } from "../../hooks/useTheme";
 import { useWsNodeUpdateHandler } from "../../hooks/useWsHandlers";
-import { getIatas, getNodeNeighbors } from "../../api/client";
+import { getIatas } from "../../api/client";
+import { nodeNeighborsOptions } from "../nodes/node-queries";
 import { upsertNodePages } from "../nodes/node-updates";
 import type { WsManager } from "../../api/ws-manager";
 import type { NodeSummary } from "../nodes/types";
 import type { CursorPage } from "../../types/api";
 import type { WsNodeUpdate } from "../../types/ws";
-
-const EMPTY_EDGES: FeatureCollection<LineString, NeighborEdgeProps> = { type: "FeatureCollection", features: [] };
 
 interface MapViewProps {
   wsManager: WsManager;
@@ -160,6 +158,8 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
   // nodes are appended from the event itself since the cache never refetches on its own.
   const handleNodeUpdate = useCallback(
     (data: WsNodeUpdate["data"]) => {
+      if (regionPending || (selectedIatas && !selectedIatas.includes(data.iata)
+        && !data.iatas?.some((entry) => selectedIatas.includes(entry.iata)))) return;
       queryClient.setQueryData<InfiniteData<CursorPage<NodeSummary>>>(nodesKey, (old) =>
         upsertNodePages(old, data),
       );
@@ -168,7 +168,7 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
         queryClient.invalidateQueries({ queryKey: ["node", data.nodeId] });
       }
     },
-    [queryClient, nodesKey, selectedNodeId],
+    [queryClient, nodesKey, selectedNodeId, selectedIatas, regionPending],
   );
   useWsNodeUpdateHandler(wsManager, handleNodeUpdate);
 
@@ -198,8 +198,6 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
   // Live Map lights crossed nodes from the unfiltered list and draws idle nodes as dots
   const liveNodeIndex = useMemo(() => buildLiveNodeIndex(baseFc), [baseFc]);
   const dotTypes = useMemo(() => idleDotTypes(typeFilter), [typeFilter]);
-  // Live forces clustering off so every crossed node can light; the saved choice is untouched
-  const effectiveClustered = clustered && !packetFlow;
   const mapGeojson = useMemo(
     () => (packetFlow ? withSelectedNode(geojson, baseFc, selectedNodeId) : geojson),
     [packetFlow, geojson, baseFc, selectedNodeId],
@@ -209,29 +207,34 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
   // detail endpoint carries (the list's neighborIds are bare uuids). Shares the panel's query cache
   // (same key), so selecting a node — which opens the panel — usually has this already warm.
   const { data: focusNeighbors } = useQuery({
-    queryKey: ["node-neighbors", selectedNodeId],
-    queryFn: ({ signal }) => getNodeNeighbors(selectedNodeId!, signal),
-    enabled: shownNeighborLines === "selected" && !!selectedNodeId,
-    staleTime: 30_000,
+    ...nodeNeighborsOptions(selectedNodeId ?? ""),
+    enabled: shownNeighborLines === "selected" && !!selectedNodeId && !regionPending,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
 
-  // "on" is a pure client-side render over already-loaded nodes (neighborIds ship with every map
-  // page) so it never refetches; "selected" colours the detail edges; "off" short-circuits to none.
-  const neighborEdges = useMemo(() => {
-    if (shownNeighborLines === "off") return EMPTY_EDGES;
-    if (shownNeighborLines === "selected") {
-      if (!selectedNodeId) return EMPTY_EDGES;
-      return buildFocusedNeighborEdges(nodes.find((n) => n.id === selectedNodeId), focusNeighbors ?? []);
-    }
-    return buildNeighborEdges(nodes, "on", selectedNodeId);
-  }, [nodes, shownNeighborLines, selectedNodeId, focusNeighbors]);
-
-  // With neighbors shown and a node selected, fade every other node (like live mode) to spotlight
-  // the selection and its neighbors. null when there's nothing to focus, so the map stays full-bright.
-  const focusIds = useMemo(
-    () => (shownNeighborLines === "off" ? null : neighborFocusIds(nodes, selectedNodeId)),
-    [nodes, shownNeighborLines, selectedNodeId],
+  // Derive both lines and focus from the same visible nodes and the same coordinates.
+  // Live mode draws idle dots only for the configured types plus the selected marker.
+  const visibleIds = useMemo(() => new Set(mapGeojson.features
+    .filter((f) => !packetFlow || f.properties.id === selectedNodeId || dotTypes.includes(f.properties.nodeTypeName))
+    .map((f) => f.properties.id)), [mapGeojson, packetFlow, selectedNodeId, dotTypes]);
+  const [neighborNow, setNeighborNow] = useState(Date.now);
+  useEffect(() => {
+    if (shownNeighborLines !== "selected" || !selectedNodeId) return;
+    setNeighborNow(Date.now());
+    const timer = setInterval(() => setNeighborNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [shownNeighborLines, selectedNodeId]);
+  const { edges: neighborEdges, focusIds } = useMemo(
+    () => buildMapNeighborScene(nodes, visibleIds, shownNeighborLines, selectedNodeId, focusNeighbors, neighborNow),
+    [nodes, visibleIds, shownNeighborLines, selectedNodeId, focusNeighbors, neighborNow],
   );
+
+  // A focused node and its neighbors must have real markers at the line endpoints.
+  // Keep the user's clustering preference intact and restore it when focus closes.
+  const focusUnclustered = !packetFlow && shownNeighborLines !== "off"
+    && !!selectedNodeId && visibleIds.has(selectedNodeId);
+  const effectiveClustered = clustered && !packetFlow && !focusUnclustered;
 
   // IATA coords to frame: the selection's airports, or every airport for "All". Regions carry no
   // bounds from the API, so their member IATAs stand in for the extent.
@@ -271,8 +274,11 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
       borders,
       telemetry: telemetry || telemetryOffered ? telemetry : undefined, // keep a saved "on" before /info loads
     };
-    return { tab: "Map", ...buildMapParams(snapshot) };
-  }, [mapRef, clustered, typeFilter, pollersOnly, neighborLines, styleId, packetFlow, borders, telemetry, telemetryOffered]);
+    return {
+      tab: "Map", ...buildMapParams(snapshot), node: selectedNodeId,
+      ...(!selectedNodeId || searchParams.get("node") !== selectedNodeId ? { view: null } : {}),
+    };
+  }, [mapRef, clustered, typeFilter, pollersOnly, neighborLines, styleId, packetFlow, borders, telemetry, telemetryOffered, selectedNodeId, searchParams]);
 
   useMapNodes(mapRef, nodeIconResolverRef, isReady, mapGeojson, isDark, themeKey, effectiveClustered, onSelectNode, selectedNodeId, packetFlow, focusIds, `${regionKey}:${typeFilter}:${pollersOnly}`, dotTypes);
   useMapNeighbors(mapRef, isReady, neighborEdges, themeKey);
@@ -280,11 +286,11 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
   useMapPacketFlow(mapRef, isReady, packetFlow, wsManager, themeKey, regionKey, isDark, liveNodeIndex, onSelectNode);
 
   return (
-    <div className="relative flex flex-1 min-h-0">
+    <div className="relative flex flex-1 min-h-0 min-w-0 overflow-hidden">
       {/* Fill via flex-1, NOT absolute inset-0: maplibre adds .maplibregl-map { position: relative }
           to this element, which overrides Tailwind's `absolute` and would collapse inset-0 to 0
           height. data-dark drives the maplibre control theming in index.css. */}
-      <div ref={containerRef} data-dark={isDark} className="flex-1" />
+      <div ref={containerRef} data-dark={isDark} className="flex-1 min-w-0 min-h-0" />
       <MapSettingsPanel
         styleId={styleId}
         onStyleChange={handleStyleChange}
@@ -304,6 +310,7 @@ export function MapView({ wsManager, selectedNodeId, onSelectNode }: MapViewProp
         onTelemetryChange={telemetryOffered ? handleTelemetryChange : undefined}
         buildShareParams={buildShareParams}
         liveMap={packetFlow}
+        focusUnclustered={focusUnclustered}
       />
       <PacketFlowButton active={packetFlow} onToggle={() => setPacketFlow((v) => !v)} />
       {/* streams in 50 at a time; the count climbs as pages land, then the pill disappears */}

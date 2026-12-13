@@ -58,7 +58,8 @@ export interface LitFeatureProps {
 }
 
 export function lightNode(lit: Map<string, LitEntry>, entry: LitEntry): void {
-  lit.set(entry.id, entry);
+  const previous = lit.get(entry.id);
+  if (!previous || entry.crossedAt >= previous.crossedAt) lit.set(entry.id, entry);
 }
 
 // Snapshot the lit nodes for the lit source, dropping any that have faded out.

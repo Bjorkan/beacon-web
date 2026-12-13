@@ -25,13 +25,13 @@ export function locatedHopNode(hop: ResolvedHop) {
 
 // Animate only a completely located, unambiguous chain; skipping a hop would invent a link.
 export function resolvedPathNodes(resolvedPath: ResolvedHop[]): { id: string; lng: number; lat: number }[] {
-  const seen = new Set<string>();
   const out: { id: string; lng: number; lat: number }[] = [];
   for (const hop of resolvedPath) {
     const node = locatedHopNode(hop);
     if (!node) return [];
-    if (!seen.has(node.id)) {
-      seen.add(node.id);
+    // Consecutive duplicates add no link; a later return to an earlier node is
+    // part of the observed route and must not invent a shortcut.
+    if (out.at(-1)?.id !== node.id) {
       out.push({ id: node.id, lng: node.longitude!, lat: node.latitude! });
     }
   }

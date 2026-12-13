@@ -254,11 +254,12 @@ export function useMapLibre(
     if (!map || !isReady) return;
     // the linked region never got its fit (e.g. it has no coords); don't spend the skip on another one
     if (fitScope !== initialFitScopeRef.current) skipInitialFitRef.current = false;
-    const key = fitKey(fitPoints);
+    const key = JSON.stringify([fitScope, fitKey(fitPoints)]);
     if (key === lastFitKeyRef.current) return;
     lastFitKeyRef.current = key;
 
     if (!fitPoints || fitPoints.length === 0) {
+      if (skipInitialFitRef.current) return;
       map.flyTo({ center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM, pitch: DEFAULT_PITCH, bearing: DEFAULT_BEARING });
       return;
     }

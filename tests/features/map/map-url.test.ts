@@ -42,12 +42,13 @@ describe("parseMapView", () => {
     expect(parseMapView(new URLSearchParams("clustering=maybe"))).toEqual({});
   });
 
-  it("reads node_type by canonical name, case-insensitively, and drops unknown/All", () => {
+  it("reads node_type by canonical name, case-insensitively, and drops unknown", () => {
     expect(parseMapView(new URLSearchParams("node_type=repeater"))).toEqual({ nodeType: "repeater" });
     expect(parseMapView(new URLSearchParams("node_type=Repeater"))).toEqual({ nodeType: "repeater" });
     expect(parseMapView(new URLSearchParams("node_type=room_server"))).toEqual({ nodeType: "room_server" });
     expect(parseMapView(new URLSearchParams("node_type=Room"))).toEqual({}); // label, not a name
     expect(parseMapView(new URLSearchParams("node_type=banana"))).toEqual({});
+    expect(parseMapView(new URLSearchParams("node_type=ALL"))).toEqual({ nodeType: "" });
     expect(parseMapView(new URLSearchParams("node_type="))).toEqual({});
   });
 
@@ -120,8 +121,8 @@ describe("buildMapParams", () => {
     });
   });
 
-  it("deletes node_type (null) when the filter is All", () => {
-    expect(buildMapParams({ ...snapshot, nodeType: "" }).node_type).toBeNull();
+  it("explicitly encodes All independently of local preferences", () => {
+    expect(buildMapParams({ ...snapshot, nodeType: "" }).node_type).toBe("all");
   });
 
   it("round-trips through parseMapView (modulo rounding)", () => {
@@ -138,9 +139,9 @@ describe("buildMapParams", () => {
     });
   });
 
-  it("round-trips an All-node-type snapshot (no node_type key survives)", () => {
+  it("round-trips an explicit All-node-type snapshot", () => {
     const built = buildMapParams({ ...snapshot, nodeType: "" });
-    expect(parseMapView(toParams(built)).nodeType).toBeUndefined();
+    expect(parseMapView(toParams(built)).nodeType).toBe("");
   });
 });
 

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getNode, getNodeObservations, getNodeNeighbors, isNotFound } from "../../api/client";
+import { getNode, getNodeObservations, isNotFound } from "../../api/client";
 import { Badge } from "../../components/Badge";
 import { DetailPanel, Section, Field, FoldSection } from "../../components/DetailPanel";
 import { ACTION_BUTTON_CLASS } from "../../components/action-button";
@@ -11,6 +11,7 @@ import { IataChip } from "../../components/IataChip";
 import { formatHex, formatSnr, snrLevel, formatRadio, formatClockDrift, SIGNAL_LEVEL_CLASSES } from "../../lib/formatters";
 import { Timestamp } from "../../components/Timestamp";
 import { hasMapLocation } from "../map/location";
+import { nodeNeighborsOptions } from "./node-queries";
 import type { NodeObservation, NodeNeighbor } from "./types";
 import { ForeignNodeBadge } from "./ForeignNodeBadge";
 import { TypeChip, RoleChip, CautionChip } from "../../components/NodeChips";
@@ -138,9 +139,7 @@ export function NodeDetailPanel({ nodeId, onClose, onViewObserver, onOpenObserve
   });
 
   const neighborsQuery = useQuery({
-    queryKey: ["node-neighbors", nodeId],
-    queryFn: ({ signal }) => getNodeNeighbors(nodeId, signal),
-    staleTime: 30_000,
+    ...nodeNeighborsOptions(nodeId),
   });
 
   const node = nodeQuery.data;

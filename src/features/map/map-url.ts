@@ -75,8 +75,9 @@ export function parseMapView(params: URLSearchParams): ParsedMapView {
   const clustered = parseBool(params.get("clustering"));
   if (clustered !== undefined) view.clustered = clustered;
 
-  const type = parseNodeType(params.get("node_type"));
-  if (type) view.nodeType = type;
+  const rawType = params.get("node_type");
+  const type = rawType?.toLowerCase() === "all" ? "" : parseNodeType(rawType);
+  if (type !== undefined) view.nodeType = type;
 
   const neighbor = params.get("neighbor_lines")?.toLowerCase();
   if (neighbor && NEIGHBOR_MODES.includes(neighbor as NeighborLinesMode)) {
@@ -109,15 +110,15 @@ function round(n: number, dp: number): string {
 }
 
 // Authoritative param map for a copy-link snapshot: every managed key set to its current value, with
-// node_type deleted (null) when All so a stale ?node_type can't survive. Region/tab are handled by the
+// Explicitly encode All so the recipient’s saved filter cannot override a shared view. Region/tab are handled by the
 // caller (the URL is built from the address bar, which already carries ?iata).
 export function buildMapParams(view: MapViewSnapshot): Record<string, string | null> {
   return {
     lat: round(view.center[1], 5),
-    lng: round(view.center[0], 5),
+    lng: round(((view.center[0] + 180) % 360 + 360) % 360 - 180, 5),
     zoom: round(view.zoom, 2),
     clustering: view.clustered ? "on" : "off",
-    node_type: view.nodeType || null,
+    node_type: view.nodeType || "all",
     neighbor_lines: view.neighborLines,
     style: view.styleId,
     flow: view.flow ? "on" : "off",

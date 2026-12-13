@@ -9,9 +9,11 @@ const EMPTY = new Map<string, NodeLatestReading>();
 export function useMapTelemetry(selectedIatas: string[] | undefined, regionKey: string, enabled: boolean): Map<string, NodeLatestReading> {
   const { data } = useQuery({
     queryKey: ["map-telemetry", regionKey],
-    queryFn: () => getLatestNodeTelemetry(selectedIatas),
+    queryFn: ({ signal }) => getLatestNodeTelemetry(selectedIatas, signal),
     enabled,
+    staleTime: 300_000,
     refetchInterval: 300_000,
+    refetchIntervalInBackground: false,
   });
   return useMemo(() => (enabled && data ? new Map(data.items.map((r) => [r.nodeId, r])) : EMPTY), [enabled, data]);
 }

@@ -803,6 +803,7 @@
       "pollersOnly": "Pollers only",
       "clustering": "Clustering",
       "clusteringLiveNote": "Off while Live Map is on",
+      "clusteringFocusNote": "Clustering is paused while inspecting a node and its neighbors.",
       "neighborLines": "Neighbor Lines",
       "neighborLinesLabel": "Neighbor lines",
       "neighborLinesLiveNote": "All lines are off while Live Map is on",

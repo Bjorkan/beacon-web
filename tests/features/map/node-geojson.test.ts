@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { nodesToFeatureCollection, filterByNodeType, filterByPoller, buildNeighborEdges, neighborFocusIds, buildFocusedNeighborEdges } from "../../../src/features/map/node-geojson";
+import { nodesToFeatureCollection, filterByNodeType, filterByPoller, buildNeighborEdges, neighborFocusIds, buildFocusedNeighborEdges, buildMapNeighborScene } from "../../../src/features/map/node-geojson";
 import type { NodeSummary, NodeNeighbor } from "../../../src/features/nodes/types";
 
 function node(overrides: Partial<NodeSummary>): NodeSummary {
@@ -283,5 +283,35 @@ describe("poller flag", () => {
   it("chains with the node type filter so both apply", () => {
     const out = filterByPoller(filterByNodeType(fc, "repeater"), true);
     expect(out.features.map((f) => f.properties.id)).toEqual(["p1"]);
+  });
+});
+
+describe("buildMapNeighborScene", () => {
+  const nodes = [
+    node({ id: "a", lng: 14, lat: 57, neighborIds: ["b", "c"] }),
+    node({ id: "b", lng: 15, lat: 58 }),
+    node({ id: "c", lng: 16, lat: 59 }),
+  ];
+  const visible = new Set(["a", "b"]);
+  it("filters both the ambient lines and the focus set", () => {
+    const result = buildMapNeighborScene(nodes, visible, "on", "a", undefined, 0);
+    expect(result.focusIds).toEqual(["a", "b"]);
+    expect(result.edges.features.map((f) => f.geometry.coordinates)).toEqual([[[14, 57], [15, 58]]]);
+  });
+  it("uses the current marker coordinates and the detail endpoint's link metrics", () => {
+    const neighbors = [
+      { id: "b", lng: 10, lat: 50, observationCount: 7, lastSeen: 0 },
+      { id: "c", lng: 16, lat: 59, observationCount: 9, lastSeen: 0 },
+      { id: "not-loaded", lng: 13, lat: 56, observationCount: 2, lastSeen: 0 },
+    ] as NodeNeighbor[];
+    const result = buildMapNeighborScene(nodes, visible, "selected", "a", neighbors, 86_400_000);
+    expect(result.focusIds).toEqual(["a", "b"]);
+    expect(result.edges.features).toEqual([{
+      type: "Feature", geometry: { type: "LineString", coordinates: [[14, 57], [15, 58]] },
+      properties: { selected: true, obs: 7, ageDays: 1 },
+    }]);
+  });
+  it("does not draw a line for a hidden selected node", () => {
+    expect(buildMapNeighborScene(nodes, visible, "selected", "c", [], 0).edges.features).toEqual([]);
   });
 });

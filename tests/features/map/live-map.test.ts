@@ -106,3 +106,11 @@ describe("liveNeighborLines", () => {
     expect(liveNeighborLines("on", false)).toBe("on");
   });
 });
+
+it("does not replace a newer node crossing with an older one", () => {
+  const lit = new Map();
+  const entry = { id: "n", nodeTypeName: "repeater", label: "N", lng: 1, lat: 2, crossedAt: 200, seq: 1 };
+  lightNode(lit, entry);
+  lightNode(lit, { ...entry, crossedAt: 100, seq: 2 });
+  expect(lit.get("n")).toBe(entry);
+});

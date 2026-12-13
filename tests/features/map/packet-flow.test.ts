@@ -33,6 +33,11 @@ describe("resolvedPathNodes", () => {
     expect(resolvedPathNodes([hop("a", -75, 45), hop("a", -75, 45), hop("b", -76, 46)])).toEqual([{ id: "a", lng: -75, lat: 45 }, { id: "b", lng: -76, lat: 46 }]);
   });
 
+  it("preserves nonconsecutive returns to a node", () => {
+    const path = [hop("a", 1, 1), hop("b", 2, 2), hop("c", 3, 3), hop("b", 2, 2), hop("d", 4, 4)];
+    expect(resolvedPathNodes(path).map((n) => n.id)).toEqual(["a", "b", "c", "b", "d"]);
+  });
+
   it("skips hops with no located candidate", () => {
     expect(resolvedPathNodes([{ confidence: "ambiguous", nodes: [{ id: "x", publicKey: "pk" }] }])).toEqual([]);
   });

@@ -409,7 +409,7 @@ export function useMapNodes(
     if (!map || !isReady || !map.getLayer(NODES_SELECTED_LAYER_ID)) return;
     map.setFilter(NODES_SELECTED_LAYER_ID, ["==", ["get", "id"], selectedNodeId ?? ""]);
     syncLeafSelectionRing(map, selectedNodeId);
-  }, [mapRef, isReady, selectedNodeId]);
+  }, [mapRef, isReady, selectedNodeId, clustered]);
 
   // What the node layers show in each mode. Single owner of the markers' filter and icon/text
   // opacity so live mode and selection focus never fight over them; re-applies after a
@@ -423,7 +423,10 @@ export function useMapNodes(
       ["case", ["in", ["get", "id"], ["literal", focusIds ?? []]], lit, dim] as ExpressionSpecification;
 
     const iconOpacity: ExpressionSpecification | number = live ? 1 : focusIds ? focusCase(1, LIVE_DIM_OPACITY) : 1;
-    const labelOpacity: ExpressionSpecification | number = live ? 0 : focusIds ? focusCase(LABEL_OPACITY, 0) : LABEL_OPACITY;
+    // Camera expressions must have step/interpolate at the root; nesting zoom in case is invalid.
+    const labelOpacity: ExpressionSpecification | number = live ? 0 : focusIds
+      ? ["step", ["zoom"], 0, NODE_LABEL_MIN_ZOOM, focusCase(1, 0)]
+      : LABEL_OPACITY;
     const dimActive = live || Boolean(focusIds);
     // live mode hides the name labels, so the text under them goes too
     if (map.getLayer(NODES_TELEMETRY_LAYER_ID)) {
