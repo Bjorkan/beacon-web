@@ -29,6 +29,12 @@
   html, body, #root {
     @apply h-full;
   }
+  /* The app shell fills the viewport and every view scrolls inside its own container, so the
+     document itself must never scroll (stray overflow, wheel over the header/footer, overscroll chaining). */
+  html, body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
   body {
     @apply bg-bg-base text-text-normal font-sans text-[13px] leading-relaxed m-0;
   }

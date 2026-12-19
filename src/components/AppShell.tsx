@@ -492,7 +492,7 @@ export function AppShell({ activeTab, onTabChange, wsManager, children }: AppShe
         ))}
       </nav>
 
-      <main className="flex-1 flex flex-col min-h-0">
+      <main className="flex-1 flex flex-col min-h-0 overflow-clip">
         <ErrorBoundary resetKey={activeTab}>{children}</ErrorBoundary>
       </main>
 

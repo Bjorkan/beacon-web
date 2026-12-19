@@ -13,7 +13,7 @@ export function InfoTip({ text }: { text: string | (string | false | null | unde
       <button
         type="button"
         onClick={stop}
-        className="inline-flex h-3.5 w-3.5 shrink-0 cursor-help items-center justify-center rounded-full border border-text-dim font-mono text-[9px] font-semibold normal-case leading-none tracking-normal text-text-muted hover:border-text-muted hover:text-text-bright"
+        className="relative inline-flex h-3.5 w-3.5 shrink-0 cursor-help items-center justify-center rounded-full border border-text-dim font-mono text-[9px] font-semibold normal-case leading-none tracking-normal text-text-muted hover:border-text-muted hover:text-text-bright"
       >
         <span aria-hidden>i</span>
         <span className="sr-only">{t("common.info")}: {lines.join(" ")}</span>
